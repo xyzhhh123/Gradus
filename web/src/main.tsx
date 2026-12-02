@@ -6,6 +6,7 @@ import { connectionPlugin } from './plugins/connection'
 import { conversationPlugin } from './plugins/conversation'
 import { explorerPlugin } from './plugins/explorer'
 import { layoutPlugin } from './plugins/layout'
+import { memoryPlugin } from './plugins/memory'
 import { mockConnectionPlugin } from './plugins/mock-connection'
 import { rendererPlugin } from './plugins/renderer'
 import { sessionsPlugin } from './plugins/sessions'
@@ -31,6 +32,7 @@ const plugins: Plugin[] = [
   toolBashPlugin,
   toolFsPlugin,
   explorerPlugin,
+  memoryPlugin,
   settingsPlugin,
   rendererPlugin,
 ]

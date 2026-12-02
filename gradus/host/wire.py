@@ -37,6 +37,9 @@ CAPABILITIES = ("session/message",)
 #: `host/serve.py` 启动时探测一次决定；前端据此决定要不要显示「浏览…」。
 PICK_CAPABILITY = "workspace/pick"
 
+#: Host can expose persistent-fact inventory and archive controls over the WebSocket.
+MEMORY_CAPABILITY = "memory/manage"
+
 
 def usage_payload(usage: Usage) -> dict[str, int]:
     return {"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens}

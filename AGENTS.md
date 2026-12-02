@@ -15,6 +15,10 @@ web/             Vite + React browser bundle for the host
 
 Dependencies point down only: `host -> coding -> agent -> ai`. `agent` never imports `coding`; `ai` imports neither. This is enforced by `gradus/agent/tests/test_boundary.py` (AST scan), so do not "just import" across layers.
 
+Mneme is an external package from `https://github.com/xyzhhh123/Mneme.git`.
+Gradus owns only the adapter under `gradus/coding/memory_context.py` and
+coding/host UI integration; do not copy the memory core back into this repo.
+
 ## Conventions
 
 - **Imports inside `gradus/` are relative** — `from ..ai.base import ModelSpec`, not `from gradus.ai.base import ...`. Grepping for `from gradus.` will find almost nothing; that is expected, not a missing feature.
@@ -29,6 +33,7 @@ uv run pytest -q                 # full suite, offline, ~80s
 uv run pytest -q gradus/coding/tests/test_session.py   # one file
 uv run gradus                     # CLI (needs a model configured)
 uv run gradus-serve --port 8765 --token dev   # web host
+uv run gradus-memory              # memory management CLI
 uv run python scripts/check_readmes.py        # keep the seven READMEs in sync
 ```
 

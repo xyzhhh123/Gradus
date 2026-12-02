@@ -9,6 +9,7 @@ export const PROTOCOL_VERSION = 1
 
 /** 宿主能弹系统「选择文件夹」对话框时才出现在 `capabilities` 里。 */
 export const CAPABILITY_PICK = 'workspace/pick'
+export const CAPABILITY_MEMORY_MANAGE = 'memory/manage'
 
 export interface Frame<T = unknown> {
   /** 单调递增，从 1 开始；快照固定为 0。 */
@@ -218,6 +219,59 @@ export interface FsFilePayload {
   truncated: boolean
 }
 
+export interface MemoryFactWire {
+  id: string
+  name: string
+  title: string
+  description: string
+  type: 'user' | 'feedback' | 'project' | 'reference' | 'constraint'
+  scope: 'project' | 'global'
+  activation: 'relevant' | 'pinned'
+  priorityHint?: 'pinned' | 'user_explicit' | null
+  subjectKey: string
+  revision: number
+  freshness: 'fresh' | 'current' | 'stale' | 'expired'
+  importance: number
+  confidence: number
+  evidence: string[]
+  keywords: string[]
+  updatedAt: string
+}
+
+export interface MemoryStatePayload {
+  enabled: boolean
+  facts: MemoryFactWire[]
+  quality?: MemoryQualityIssueWire[]
+  warnings: string[]
+}
+
+export interface MemoryQualityIssueWire {
+  kind: 'duplicate' | 'subject-conflict' | 'polarity-conflict'
+  score: number
+  left: string
+  right: string
+  message: string
+  blocking: boolean
+}
+
+export interface MemoryFactDetail extends MemoryFactWire {
+  body: string
+  text: string
+}
+
+export interface MemorySearchHit extends MemoryFactWire {
+  score: number
+  snippet: string
+}
+
+export interface MemorySearchPayload {
+  query: string
+  text: string
+  hits: MemorySearchHit[]
+  omitted: number
+  unreadable: string[]
+}
+
 /**
  * 工作区选择对话框：`path` 为空时 `dirs` 是可选起点（盘符 / 主目录）。
  * `workspace/pick`（原生对话框）的结果也以这个帧回来；取消时不发帧，
@@ -245,6 +299,40 @@ export type ClientCommand =
   | { type: 'settings/get' }
   | { type: 'settings/save'; models: ModelDraft[] }
   | { type: 'settings/preset'; preset: string }
+  | { type: 'memory/list' }
+  | {
+      type: 'memory/create'
+      name: string
+      title?: string
+      description: string
+      body: string
+      memoryType: MemoryFactWire['type']
+      scope: MemoryFactWire['scope']
+      activation: MemoryFactWire['activation']
+      subjectKey?: string
+      volatility?: 'evergreen' | 'stable' | 'volatile'
+      expiresAt?: string
+      keywords?: string[]
+      importance?: number
+      confidence?: number
+      evidence?: string[]
+      priority?: 'normal' | 'pinned' | 'user_explicit'
+    }
+  | {
+      type: 'memory/search'
+      query: string
+      scope?: 'project' | 'global'
+      memoryType?: MemoryFactWire['type']
+      limit?: number
+    }
+  | { type: 'memory/read'; name: string }
+  | { type: 'memory/archive'; name: string }
+  | { type: 'memory/verify'; name: string }
+  | {
+      type: 'memory/priority'
+      name: string
+      priority: 'normal' | 'pinned' | 'user_explicit'
+    }
   | { type: 'interaction/answer'; id: string; ok: boolean }
   | { type: 'fs/list'; path: string }
   | { type: 'fs/read'; path: string }

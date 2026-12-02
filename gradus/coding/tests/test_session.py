@@ -136,6 +136,46 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("network: not isolated", text)
         self.assertIn("workspace mode: sandbox copy", text)
 
+    async def test_memory_is_opt_in_and_adds_bootstrap_and_tools(self):
+        from gradus.coding.memory_context import build_memory_services
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "workspace"
+            root.mkdir()
+            settings = replace(
+                _settings(),
+                memory_enabled=True,
+                memory_bootstrap_tokens=300,
+            )
+            with patch.dict(os.environ, {"GRADUS_HOME": temp}):
+                services = build_memory_services(root, bootstrap_tokens=300)
+                services.store.create_note(
+                    "notes/package-manager.md",
+                    "# Package Manager\n\nUse `pnpm install` in this repository.\n",
+                    note_id="package-manager",
+                )
+                services.index.rebuild(services.store)
+                one = await session.Session.connect(settings, workspace=root)
+
+            try:
+                self.assertIn("## Active Memory Map", one.system)
+                self.assertIn("notes/package-manager.md", one.system)
+                self.assertIsNotNone(one.memory_store)
+                self.assertIn("memory", {tool.spec.name for tool in one.tools})
+                self.assertIn("remember", {tool.spec.name for tool in one.tools})
+            finally:
+                await one.aclose()
+
+    async def test_explicit_system_does_not_inject_memory(self):
+        settings = replace(_settings(), memory_enabled=True)
+        one = await session.Session.connect(settings, system="custom")
+        try:
+            self.assertEqual(one.system, "custom")
+            self.assertIsNone(one.memory_store)
+            self.assertNotIn("memory", {tool.spec.name for tool in one.tools})
+        finally:
+            await one.aclose()
+
     async def test_system_prompt_sets_priority_and_source_control_boundaries(self):
         text = session.build_system()
 

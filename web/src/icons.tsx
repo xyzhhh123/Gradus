@@ -143,6 +143,17 @@ export function SlidersIcon(props: Props) {
   )
 }
 
+/** 持久记忆：堆叠的数据层。 */
+export function MemoryIcon(props: Props) {
+  return (
+    <Line {...props}>
+      <path d="M3 4.2c0-1 2.2-1.8 5-1.8s5 .8 5 1.8S10.8 6 8 6 3 5.2 3 4.2z" />
+      <path d="M3 4.2v3.6c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4.2" />
+      <path d="M3 7.8v3.6c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V7.8" />
+    </Line>
+  )
+}
+
 /** 浅色主题。 */
 export function SunIcon(props: Props) {
   return (

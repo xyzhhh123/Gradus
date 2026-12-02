@@ -19,6 +19,7 @@ dependencies = [
     "httpx2>=2.16.0",
     "jsonschema>=4.26.0",
     "mcp>=2.3.0",
+    "mneme @ git+https://github.com/xyzhhh123/Mneme.git@625a0307f2aab9b4a5db3184ede92ee5ff9e7df0",
 ]
 
 [project.urls]
@@ -29,6 +30,7 @@ Issues = "https://github.com/xyzhhh123/Gradus/issues"
 [project.scripts]
 gradus = "gradus.coding.cli:cli"
 gradus-serve = "gradus.host.serve:cli"
+gradus-memory = "gradus.coding.memory_cli:cli"
 
 [project.optional-dependencies]
 web = ["starlette>=0.41", "uvicorn>=0.32", "websockets>=13"]

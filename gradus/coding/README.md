@@ -39,6 +39,7 @@ It does:
 - connect MCP servers listed in `.gradus/mcp.json` (the project config is confirmed once, then remembered) and expose their tools per server/`toolExposure` policy — `deferred` by default; codemode can search and call deferred tools in one script, while `tool_search` declares matches for repeated direct calls; HTTP servers with `oauth` sign in through the browser and keep tokens in `~/.gradus/mcp-auth.json`;
 - load extensions from `<workspace>/.gradus/extensions` (the directory needs trust) — Python tools, Markdown slash commands, and `SKILL.md` skills; `/reload` re-reads them without restarting;
 - read `AGENTS.override.md` / `AGENTS.md` / `CLAUDE.md` from the workspace and its ancestors, root-first, into the system prompt as lower-priority project guidance that cannot override safety boundaries or user instructions (no trust needed);
+- integrate the independent `mneme` memory package: opt-in evidence capture, Markdown notes, SQLite/FTS5 retrieval, bounded Bootstrap, provider-backed Dreaming, citations and usage, plus memory/remember/forget tools and CLI/Web management; runtime data remains under `~/.gradus/memory/`;
 - run commands and `codemode` through a replaceable execution environment: `restricted` (Windows, no admin: reads follow your account, writes only inside the copy; **no network isolation**), `appcontainer` (Windows, zero install, deprecated), `local` (host), or `docker` (long-lived container, no network by default, capability drop, no-new-privileges, read-only root with constrained tmpfs, memory / CPU / PID limits, no host environment variables; **in testing**, kept as a cross-platform fallback); local Codemode explicitly reports that it is not a security sandbox and requires outer approval; when the selected backend is unavailable it does not fall back to `local` — command tools are disabled with a warning;
 - provide the CLI entry point.
 
@@ -91,6 +92,8 @@ gradus/coding/
 ├── paths.py            # workspace-relative path contract and escape checks
 ├── retry.py            # run-level retry policy (same model)
 ├── retrieval.py        # tokenize + BM25 (tool_search / recall_history)
+├── memory_context.py   # adapter to the external Mneme package
+├── memory_cli.py       # gradus-memory management command
 ├── registry.py         # tool registry and function-tool adapter
 ├── mcp.py              # MCP servers -> AgentTool
 ├── render.py           # event rendering: display, logs

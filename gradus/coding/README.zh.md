@@ -39,6 +39,7 @@ ai/       Provider、内部协议
 - 连接 `.gradus/mcp.json` 中列出的 MCP server（项目配置首次确认后记住），按 server / `toolExposure` 策略暴露工具：默认 `deferred`；codemode 可在一次脚本里搜索并调用 deferred 工具，`tool_search` 则用于把匹配工具声明出来以便后续反复直接调用；配了 `oauth` 的 HTTP server 走浏览器授权，token 存在 `~/.gradus/mcp-auth.json`；
 - 从 `<workspace>/.gradus/extensions` 动态加载扩展（需信任）——Python 工具、Markdown 斜杠命令、`SKILL.md` 技能；`/reload` 可不重启重新加载；
 - 从 workspace 及其上级目录读 `AGENTS.override.md` / `AGENTS.md` / `CLAUDE.md`，按「根 -> workspace」拼进系统提示（不需要信任；作为低优先级项目指导，不能覆盖安全边界或用户指令）；
+- 接入独立的 `mneme` 记忆包：可选 evidence 捕获、Markdown 笔记、SQLite/FTS5 检索、有界 Bootstrap、基于 Provider 的 Dreaming、citation 与 usage，并提供 memory / remember / forget 工具和 CLI / Web 管理；运行时数据仍保存在 `~/.gradus/memory/`；
 - 命令与 `codemode` 走可替换的执行环境：`restricted`（Windows，免管理员：读跟随当前账户、写只在副本里；**不阻断网络**）、`appcontainer`（Windows 零安装，已弃用）、`local`（宿主）、`docker`（长驻容器、默认断网、drop capabilities、no-new-privileges、只读根文件系统与受限 tmpfs、限制内存 / CPU / 进程数、不继承宿主环境变量；**测试中**，保留为跨平台备用）；local 下的 Codemode 会明确标记为非安全沙箱并要求外层确认；拿不到所选后端时不回落 local，直接禁用命令类工具并告警；
 - 命令行入口。
 
@@ -91,6 +92,8 @@ gradus/coding/
 ├── paths.py            # workspace 相对路径契约与越界检查
 ├── retry.py            # 运行级重试策略（同模型）
 ├── retrieval.py        # 分词与 BM25（tool_search / recall_history 共用）
+├── memory_context.py   # 独立 Mneme 包的 Gradus 适配层
+├── memory_cli.py       # gradus-memory 管理命令
 ├── registry.py         # 工具注册表与函数工具适配
 ├── mcp.py              # MCP server -> AgentTool
 ├── render.py           # 事件渲染：展示、日志

@@ -101,13 +101,24 @@ uv run gradus-serve --port 8765 --token dev
 
 它会打印带 token 的地址。构建与开发代理、token 规则、mock 模式、模型选择器与主题切换，见 **[docs/web-ui.md](docs/web-ui.md)**。
 
+### 🧠 持久记忆
+
+Gradus 通过独立安装的 **[Mneme](https://github.com/xyzhhh123/Mneme)** 包使用长期记忆。`uv sync` 会安装固定版本，记忆功能默认关闭。在 workspace 的 `.env` 中启用：
+
+```ini
+GRADUS_MEMORY=true
+GRADUS_MEMORY_PROACTIVE=ask
+```
+
+启动 `gradus` 或 `gradus-serve` 后会出现 `memory` / `remember` / `forget` 工具与 Web 记忆面板。数据默认保存在 `~/.gradus/memory/`，可用 `MNEME_HOME` 指定其他目录；`uv run gradus-memory --help` 可查看管理命令。
+
 ### 🧪 运行测试
 
 ```bash
 uv run pytest -q
 ```
 
-离线跑 1002 个用例通过，约 95 秒。另有 15 个实机用例默认跳过：沙箱契约需要 `GRADUS_SANDBOX_LIVE=1`，容器测试需要 `GRADUS_DOCKER_LIVE=1`。
+离线跑 1111 个用例通过，约 70 秒。另有 15 个实机用例默认跳过：沙箱契约需要 `GRADUS_SANDBOX_LIVE=1`，容器测试需要 `GRADUS_DOCKER_LIVE=1`。
 
 ## 🔒 沙箱
 
@@ -173,7 +184,7 @@ Gradus/
 └── web/      # 浏览器 bundle
 ```
 
-Python 3.13 · 运行依赖：`httpx`、`httpx2`、`jsonschema`、`mcp` · 环境用 `uv` 管理。
+Python 3.13 · 运行依赖：`httpx`、`httpx2`、`jsonschema`、`mcp`、外部 `mneme` Git 包 · 环境用 `uv` 管理。
 
 ## 📚 文档
 

@@ -101,13 +101,24 @@ uv run gradus-serve --port 8765 --token dev
 
 Er gibt die Adresse inklusive Token aus. Bundle bauen, Dev-Proxy, Token-Regeln, Mock-Modus, Modellwähler und Themenwechsel: **[docs/web-ui.md](../../docs/web-ui.md)**.
 
+### 🧠 Dauerhaftes Gedächtnis
+
+Gradus nutzt dauerhaftes Gedächtnis über das separat installierte Paket **[Mneme](https://github.com/xyzhhh123/Mneme)**. `uv sync` installiert eine feste Revision; das Gedächtnis ist standardmäßig deaktiviert. Aktiviere es in der `.env` des Workspace:
+
+```ini
+GRADUS_MEMORY=true
+GRADUS_MEMORY_PROACTIVE=ask
+```
+
+`gradus` und `gradus-serve` stellen dann die Werkzeuge `memory` / `remember` / `forget` und das Web-Gedächtnispaneel bereit. Daten liegen standardmäßig unter `~/.gradus/memory/`; mit `MNEME_HOME` lässt sich ein anderes Verzeichnis wählen. Verwalte sie mit `uv run gradus-memory --help`.
+
 ### 🧪 Die Tests ausführen
 
 ```bash
 uv run pytest -q
 ```
 
-1002 Tests laufen offline durch, in etwa 95 Sekunden. Weitere 15 sind Live-Prüfungen, die standardmäßig übersprungen werden: Sandbox-Verträge brauchen `GRADUS_SANDBOX_LIVE=1`, Container-Tests `GRADUS_DOCKER_LIVE=1`.
+1111 Tests laufen offline durch, in etwa 70 Sekunden. Weitere 15 sind Live-Prüfungen, die standardmäßig übersprungen werden: Sandbox-Verträge brauchen `GRADUS_SANDBOX_LIVE=1`, Container-Tests `GRADUS_DOCKER_LIVE=1`.
 
 ## 🔒 Die Sandbox
 
@@ -173,7 +184,7 @@ Gradus/
 └── web/      # Browser-Bundle
 ```
 
-Python 3.13 · Laufzeitabhängigkeiten: `httpx`, `httpx2`, `jsonschema`, `mcp` · verwaltet mit `uv`.
+Python 3.13 · Laufzeitabhängigkeiten: `httpx`, `httpx2`, `jsonschema`, `mcp` und das externe `mneme`-Git-Paket · verwaltet mit `uv`.
 
 ## 📚 Dokumentation
 

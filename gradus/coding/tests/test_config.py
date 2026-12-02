@@ -487,6 +487,99 @@ class ContextDetailConfigTest(unittest.TestCase):
         self.assertEqual(settings.tool_output_chars, 5_000)
 
 
+class MemoryConfigTest(unittest.TestCase):
+    def test_memory_is_opt_in_with_safe_defaults(self):
+        settings = load(env=FULL_ENV)
+
+        self.assertFalse(settings.memory_enabled)
+        self.assertTrue(settings.memory_recall_enabled)
+        self.assertEqual(settings.memory_proactive, "ask")
+        self.assertEqual(settings.memory_pinned_budget_chars, 2_000)
+        self.assertEqual(settings.memory_recall_limit, 4)
+        self.assertEqual(settings.memory_recall_max_chars, 2_400)
+        self.assertEqual(settings.memory_bootstrap_tokens, 0)
+        self.assertEqual(settings.memory_search_limit, 8)
+        self.assertEqual(settings.memory_excerpt_chars, 600)
+        self.assertEqual(settings.memory_read_chars, 4_000)
+        self.assertIsNone(settings.memory_bootstrap_ratio)
+        self.assertIsNone(settings.memory_bootstrap_min)
+        self.assertIsNone(settings.memory_bootstrap_max)
+
+    def test_memory_env_values_are_parsed(self):
+        settings = load(
+            env=dict(
+                FULL_ENV,
+                GRADUS_MEMORY="1",
+                GRADUS_MEMORY_RECALL="false",
+                GRADUS_MEMORY_PROACTIVE="auto",
+                GRADUS_MEMORY_PINNED_CHARS="3000",
+                GRADUS_MEMORY_RECALL_LIMIT="6",
+                GRADUS_MEMORY_RECALL_CHARS="5000",
+                GRADUS_MEMORY_BOOTSTRAP_TOKENS="1200",
+                GRADUS_MEMORY_SEARCH_LIMIT="7",
+                GRADUS_MEMORY_EXCERPT_CHARS="700",
+                GRADUS_MEMORY_READ_CHARS="6000",
+                GRADUS_MEMORY_BOOTSTRAP_RATIO="0.01",
+                GRADUS_MEMORY_BOOTSTRAP_MIN="500",
+                GRADUS_MEMORY_BOOTSTRAP_MAX="2000",
+            )
+        )
+
+        self.assertTrue(settings.memory_enabled)
+        self.assertFalse(settings.memory_recall_enabled)
+        self.assertEqual(settings.memory_proactive, "auto")
+        self.assertEqual(settings.memory_pinned_budget_chars, 3_000)
+        self.assertEqual(settings.memory_recall_limit, 6)
+        self.assertEqual(settings.memory_recall_max_chars, 5_000)
+        self.assertEqual(settings.memory_bootstrap_tokens, 1_200)
+        self.assertEqual(settings.memory_search_limit, 7)
+        self.assertEqual(settings.memory_excerpt_chars, 700)
+        self.assertEqual(settings.memory_read_chars, 6_000)
+        self.assertEqual(settings.memory_bootstrap_ratio, 0.01)
+        self.assertEqual(settings.memory_bootstrap_min, 500)
+        self.assertEqual(settings.memory_bootstrap_max, 2_000)
+
+    def test_memory_mode_and_sizes_are_validated(self):
+        with self.assertRaises(ConfigError):
+            load(env=dict(FULL_ENV, GRADUS_MEMORY_PROACTIVE="sometimes"))
+        for name in (
+            "GRADUS_MEMORY_PINNED_CHARS",
+            "GRADUS_MEMORY_RECALL_LIMIT",
+            "GRADUS_MEMORY_RECALL_CHARS",
+            "GRADUS_MEMORY_SEARCH_LIMIT",
+            "GRADUS_MEMORY_EXCERPT_CHARS",
+            "GRADUS_MEMORY_READ_CHARS",
+        ):
+            with self.subTest(name=name):
+                with self.assertRaises(ConfigError):
+                    load(env=dict(FULL_ENV, **{name: "0"}))
+        with self.assertRaises(ConfigError):
+            load(env=dict(FULL_ENV, GRADUS_MEMORY_BOOTSTRAP_TOKENS="-1"))
+        allowed = load(env=dict(FULL_ENV, GRADUS_MEMORY_BOOTSTRAP_TOKENS="0"))
+        self.assertEqual(allowed.memory_bootstrap_tokens, 0)
+
+    def test_memory_flags_accept_json_booleans(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "config.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "provider": "openai_compat",
+                        "model": "deepseek-chat",
+                        "base_url": "https://api.deepseek.com/v1",
+                        "api_key": "sk-test",
+                        "memory_enabled": True,
+                        "memory_recall_enabled": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.dict("os.environ", {}, clear=True):
+                settings = load(env={}, config=path)
+
+        self.assertTrue(settings.memory_enabled)
+        self.assertFalse(settings.memory_recall_enabled)
+
 _default_path_patch = None
 _original_gradus_home = config.gradus_home
 

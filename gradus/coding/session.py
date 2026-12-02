@@ -34,7 +34,7 @@ import os
 import platform
 from collections import deque
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -112,6 +112,18 @@ from .mcp import (
     merge_servers,
     remember_trust,
 )
+from mneme import (
+    BootstrapBuilder,
+    BootstrapBudgetPolicy,
+    EvidenceIndex,
+    MemoryIndex,
+    MemoryStore,
+    parse_memory_citations,
+    RetrievalService,
+    strip_memory_citations,
+    UsageStore,
+)
+from .memory_context import MemoryServices, build_memory_services
 from .permissions import (
     Confirm,
     Policy,
@@ -133,6 +145,7 @@ from .selector import select_ids
 from .history import RecallError, read_ids, search, search_with_selector
 from .tools.recall_history import RecallHooks, RecallHistoryTool
 from .tools.skill import UseSkillTool
+from .tools.memory import create_memory_tools
 from .tools.spill import SpillStore
 from .tools.schedule import create_manage_schedules_tool, create_schedule_task_tool
 from .tools.search import create_search_tools
@@ -275,6 +288,25 @@ class SessionMeta:
     created_at: str
 
 
+@dataclass(frozen=True)
+class MemoryRuntime:
+    store: MemoryStore | None
+    index: MemoryIndex | None
+    evidence_index: EvidenceIndex | None
+    retrieval: RetrievalService | None
+    bootstrap: BootstrapBuilder | None
+    usage: UsageStore | None
+    tools: tuple[AgentTool, ...]
+    block: str
+    warnings: tuple[str, ...]
+
+
+def _empty_memory_runtime(
+    warnings: tuple[str, ...] = (),
+) -> MemoryRuntime:
+    return MemoryRuntime(None, None, None, None, None, None, (), "", warnings)
+
+
 def make_prepare_next_turn(search: ToolSearchTool):
     """把 `tool_search` 登记的工具加进下一轮请求；只在本次运行内有效。"""
 
@@ -375,6 +407,14 @@ def _tool_guidance(
             "- recall_history reads history that has been compacted away. Pass entry ids "
             "or a keyword query when older evidence is missing."
         )
+    if "memory" in names:
+        lines.append(
+            "- memory searches or reads durable cross-session facts. Search before saving "
+            "a new fact to avoid duplicates; relevant facts may also be recalled "
+            "automatically. For multi-hop lookups, plan the relation chain, search exact "
+            "entities first, request up to 20 facts when useful, then search bridge "
+            "entities from the returned facts. Stop searching once the chain is supported."
+        )
     if "git_diff" in names:
         lines.append(
             "- After changing files, use git_diff status/stat/patch to inspect the "
@@ -436,6 +476,7 @@ def _build_tools(
     skill_usage: dict[str, int] | None = None,
     output_chars: int | None = None,
     spill_store: SpillStore | None = None,
+    memory_tools: Sequence[AgentTool] = (),
 ) -> tuple[
     tuple[AgentTool, ...], ToolSearchTool | None, tuple[tuple[str, str], ...], tuple[str, ...]
 ]:
@@ -500,6 +541,7 @@ def _build_tools(
         catalog.add_all(create_multiagent_tools(team))
     if recall is not None:
         catalog.add(recall)
+    catalog.add_all(memory_tools)
     if skills:
         catalog.add(
             UseSkillTool(lambda: skills, skill_usage if skill_usage is not None else {})
@@ -774,12 +816,15 @@ def _compose_system(
     deferred_servers: tuple[tuple[str, str], ...],
     skills: Sequence[extensions.Skill],
     context: Sequence[tuple[Path, str]] = (),
+    memory_block: str = "",
 ) -> str:
-    """基础提示 + 项目规则 + 技能清单 + deferred 说明。"""
+    """基础提示 + 项目规则 + memory + 技能清单 + deferred 说明。"""
     parts = [base]
     context_text = _context_section(context)
     if context_text:
         parts.append(context_text)
+    if memory_block:
+        parts.append(memory_block)
     skills_text = extensions.skills_section(skills)
     if skills_text:
         parts.append(skills_text)
@@ -787,6 +832,98 @@ def _compose_system(
     if guidance:
         parts.append(f"Current tool guidance:\n{guidance}")
     return "\n\n".join(parts)
+
+
+def _jsonable(value: Any) -> Any:
+    if is_dataclass(value):
+        return _jsonable(asdict(value))
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def _scrub_memory_citations(event: TurnEnd) -> TurnEnd:
+    content = [
+        TextBlock(
+            text=strip_memory_citations(block.text),
+            refusal=block.refusal,
+        )
+        if isinstance(block, TextBlock)
+        else block
+        for block in event.assistant.content
+    ]
+    assistant = AssistantMessage(
+        content=content,
+        stop_reason=event.assistant.stop_reason,
+        usage=event.assistant.usage,
+    )
+    return TurnEnd(
+        assistant=assistant,
+        tool_results=event.tool_results,
+        usage=event.usage,
+    )
+
+
+def _build_memory_runtime(
+    settings: Settings,
+    root: Path,
+    confirm: Confirm | None,
+) -> MemoryRuntime:
+    if not settings.memory_enabled:
+        return _empty_memory_runtime()
+    try:
+        services: MemoryServices = build_memory_services(
+            root,
+            bootstrap_tokens=_memory_bootstrap_tokens(settings),
+        )
+        tools = tuple(
+            create_memory_tools(
+                services.store,
+                services.index,
+                services.retrieval,
+                services.usage,
+                mode=settings.memory_proactive,
+                confirm=confirm,
+                default_limit=settings.memory_search_limit,
+                default_excerpt_chars=settings.memory_excerpt_chars,
+                default_read_chars=settings.memory_read_chars,
+            )
+        )
+    except (OSError, UnicodeError, ValueError) as exc:
+        return _empty_memory_runtime((f"memory unavailable: {exc}",))
+    return MemoryRuntime(
+        services.store,
+        services.index,
+        services.evidence_index,
+        services.retrieval,
+        services.bootstrap,
+        services.usage,
+        tools,
+        services.block,
+        (),
+    )
+
+
+def _memory_bootstrap_tokens(settings: Settings) -> int:
+    if settings.memory_bootstrap_tokens > 0:
+        return settings.memory_bootstrap_tokens
+    policy_fields = (
+        settings.memory_bootstrap_ratio,
+        settings.memory_bootstrap_min,
+        settings.memory_bootstrap_max,
+    )
+    if all(value is not None for value in policy_fields):
+        policy = BootstrapBudgetPolicy(
+            ratio=float(settings.memory_bootstrap_ratio),
+            minimum=int(settings.memory_bootstrap_min),
+            maximum=int(settings.memory_bootstrap_max),
+        )
+        return policy.for_context(settings.spec.context_window)
+    return 0
 
 async def probe_limits(settings: Settings) -> Settings:
     """向端点要一次模型能力上限，拿得到就写回 `spec`（`probe_limits` 打开时用）。
@@ -1434,6 +1571,7 @@ class Session:
         change_ledger: WorkspaceChangeLedger | None = None,
         overflow_slot: list[bool] | None = None,
         completion_gate: CompletionGate | None = None,
+        memory: MemoryRuntime | None = None,
     ) -> None:
         self._agent = agent
         self._settings = settings
@@ -1482,6 +1620,20 @@ class Session:
         self._skill_usage: dict[str, int] = skill_usage if skill_usage is not None else {}
         self._change_ledger = change_ledger
         self._completion_gate = completion_gate
+        memory = memory or _empty_memory_runtime()
+        self._memory_store = memory.store
+        self._memory_index = memory.index
+        self._memory_evidence_index = memory.evidence_index
+        self._memory_retrieval = memory.retrieval
+        self._memory_bootstrap = memory.bootstrap
+        self._memory_usage = memory.usage
+        self._memory_block_text = memory.block
+        self._memory_warnings = memory.warnings
+        self._memory_session_id = (
+            self._log.meta.id
+            if self._log is not None
+            else f"ephemeral-{uuid4().hex[:12]}"
+        )
         self._recall_spent = 0
         self._recall_version = -1
         #: 压缩失败的退避：连续失败几次就跳过几轮再试，避免每轮重付一次摘要费。
@@ -1577,6 +1729,11 @@ class Session:
         )
         context = read_project_context(root) if system is None else ()
         context_enabled = system is None
+        memory = (
+            _build_memory_runtime(settings, root, confirm)
+            if context_enabled
+            else _empty_memory_runtime()
+        )
         policy = Policy(workspace=tool_root)
         tracker = FileTracker()
 
@@ -1588,6 +1745,7 @@ class Session:
             log = None
 
         warnings: list[str] = []
+        warnings.extend(memory.warnings)
         ext_warnings: list[str] = []
         schedule = Schedule(root / ".gradus" / "schedules.json")
         ext_warnings.extend(schedule.warnings)
@@ -1693,6 +1851,7 @@ class Session:
                 skill_usage=skill_usage,
                 output_chars=settings.tool_output_chars,
                 spill_store=spill_store,
+                memory_tools=memory.tools,
             )
             policy = policy.with_tools(tools)
             change_ledger = WorkspaceChangeLedger(
@@ -1709,6 +1868,7 @@ class Session:
                     deferred_servers,
                     loaded.skills,
                     context,
+                    memory.block,
                 )
 
             # 请求条数由 transform 钩子写入；构造 Session 前先建好槽位，前后共用同一个。
@@ -1776,6 +1936,7 @@ class Session:
             change_ledger=change_ledger,
             overflow_slot=overflow_slot,
             completion_gate=completion_gate,
+            memory=memory,
         )
         # 工具在会话之前装配好，所以这里回填它要调用的人。
         recall_hooks.runner = session.recall
@@ -1842,6 +2003,26 @@ class Session:
     def context_files(self) -> tuple[Path, ...]:
         """拼进系统提示的项目规则文件，按「根 -> workspace」排序。"""
         return self._context_files
+
+    @property
+    def memory_store(self) -> MemoryStore | None:
+        """Persistent memory store for this workspace; None when disabled."""
+        return self._memory_store
+
+    @property
+    def memory_index(self) -> MemoryIndex | None:
+        """Structural memory index for this workspace."""
+        return self._memory_index
+
+    @property
+    def memory_retrieval(self) -> RetrievalService | None:
+        """Lexical retrieval service over memory and evidence."""
+        return self._memory_retrieval
+
+    @property
+    def memory_warnings(self) -> tuple[str, ...]:
+        """Unreadable or unavailable memory diagnostics."""
+        return self._memory_warnings
 
     @property
     def sandbox_warning(self) -> str | None:
@@ -2174,6 +2355,11 @@ class Session:
         policy = RetryPolicy()
         attempt = 0
         overflow_attempt = 0
+        if text is not None:
+            await self._capture_memory_evidence(
+                "user_request",
+                {"content": text, "origin": origin},
+            )
         # `text` 为 `None` 时只跑一轮，不追加用户消息：外部事件已经在
         # `_flush_notices` 里变成插话，凭空造一条空的用户消息没有意义。
         events = (
@@ -2194,6 +2380,14 @@ class Session:
                     settled = True
 
                 if isinstance(event, AgentError):
+                    await self._capture_memory_evidence(
+                        "agent_error",
+                        {
+                            "kind": event.kind,
+                            "message": event.message,
+                            "partial": event.partial,
+                        },
+                    )
                     # 失败前已完成的轮次由 agent 写回历史；这里同步落盘，保证文件不落后。
                     # 取消或首轮就失败时 `new_messages` 为空，提问也视为没说过。
                     self._append(event.new_messages)
@@ -2212,6 +2406,7 @@ class Session:
                         if job is not None and not settled:
                             self._settle(job, event.message)
                             settled = True
+                        await self._index_memory_evidence()
                         yield event
                         return
                     if attempt < policy.attempts and is_retryable(event):
@@ -2230,6 +2425,7 @@ class Session:
                         if event.kind != "aborted":
                             self._settle(job, event.message)
                         settled = True
+                    await self._index_memory_evidence()
                     yield event
                     return
 
@@ -2243,17 +2439,48 @@ class Session:
                         messages=self._request_slot[0] or len(self._agent.messages),
                     )
 
-                if isinstance(event, TurnEnd) and self._log is not None:
-                    # 每轮记一条：成本、缓存命中、压缩收益都能从会话文件里复盘。
-                    self._log.record_usage(
-                        event.usage, model=self._settings.spec.model
+                if isinstance(event, TurnEnd):
+                    citation_text = "".join(
+                        block.text
+                        for block in event.assistant.content
+                        if isinstance(block, TextBlock)
                     )
+                    citations = parse_memory_citations(citation_text)
+                    if citations and self._memory_usage is not None:
+                        await asyncio.to_thread(
+                            self._memory_usage.record_citations,
+                            citations,
+                            source_id=f"session:{self._memory_session_id}:turn",
+                        )
+                    event = _scrub_memory_citations(event)
+                    await self._capture_memory_evidence(
+                        "turn",
+                        {
+                            "assistant": event.assistant,
+                            "tool_results": event.tool_results,
+                            "usage": event.usage,
+                        },
+                    )
+                    if self._log is not None:
+                        # 每轮记一条：成本、缓存命中、压缩收益都能从会话文件里复盘。
+                        self._log.record_usage(
+                            event.usage, model=self._settings.spec.model
+                        )
 
                 if isinstance(event, AgentDone):
                     self._append(event.new_messages)
+                    await self._capture_memory_evidence(
+                        "agent_done",
+                        {
+                            "turns": event.turns,
+                            "stop_reason": event.stop_reason,
+                            "usage": event.usage,
+                        },
+                    )
                     if job is not None and not settled:
                         self._settle(job, None)
                         settled = True
+                    await self._index_memory_evidence()
                 yield event
 
             if not retry:
@@ -2262,6 +2489,44 @@ class Session:
                 # 先把旧消息丢了——看起来「没事」，其实是静默丢历史而不是压缩。
                 await self._maybe_compact()
                 return
+
+    async def _capture_memory_evidence(
+        self,
+        kind: str,
+        payload: object,
+    ) -> None:
+        if self._memory_store is None:
+            return
+        try:
+            content = json.dumps(
+                _jsonable(payload),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            await asyncio.to_thread(
+                self._memory_store.append_evidence,
+                self._memory_session_id,
+                content,
+                kind=kind,
+            )
+        except (OSError, UnicodeError, ValueError):
+            return
+
+    async def _index_memory_evidence(self) -> None:
+        if self._memory_evidence_index is None:
+            return
+        try:
+            await asyncio.to_thread(
+                self._memory_evidence_index.rebuild_session,
+                self._memory_session_id,
+            )
+            if self._memory_retrieval is not None:
+                semantic_index = self._memory_retrieval.semantic_index
+                if semantic_index is not None:
+                    semantic_index.schedule_prebuild()
+        except (OSError, UnicodeError, ValueError):
+            return
 
     def _append(self, messages: list[Message]) -> None:
         if self._log is not None:
@@ -2328,6 +2593,28 @@ class Session:
         except Exception:
             return
 
+        memory_tools = (
+            tuple(
+                create_memory_tools(
+                    self._memory_store,
+                    self._memory_index,
+                    self._memory_retrieval,
+                    self._memory_usage,
+                    mode=self._settings.memory_proactive,
+                    confirm=self._confirm,
+                    default_limit=self._settings.memory_search_limit,
+                    default_excerpt_chars=self._settings.memory_excerpt_chars,
+                    default_read_chars=self._settings.memory_read_chars,
+                )
+            )
+            if (
+                self._memory_store is not None
+                and self._memory_index is not None
+                and self._memory_retrieval is not None
+                and self._memory_usage is not None
+            )
+            else ()
+        )
         tools, search_tool, deferred_servers, _ = _build_tools(
             self._tool_root,
             self._tracker,
@@ -2344,6 +2631,7 @@ class Session:
             skills=self._extensions.skills,
             skill_usage=self._skill_usage,
             output_chars=self._settings.tool_output_chars,
+            memory_tools=memory_tools,
         )
         context: tuple[tuple[Path, str], ...] = ()
         if self._context_enabled:
@@ -2355,6 +2643,7 @@ class Session:
                 deferred_servers,
                 self._extensions.skills,
                 context,
+                self._memory_block_text,
             )
         else:
             system = self._base_system
@@ -2636,6 +2925,28 @@ class Session:
             return warnings
 
         loaded = extensions.load(self._workspace, project_enabled=self._trusted)
+        memory_tools = (
+            tuple(
+                create_memory_tools(
+                    self._memory_store,
+                    self._memory_index,
+                    self._memory_retrieval,
+                    self._memory_usage,
+                    mode=self._settings.memory_proactive,
+                    confirm=self._confirm,
+                    default_limit=self._settings.memory_search_limit,
+                    default_excerpt_chars=self._settings.memory_excerpt_chars,
+                    default_read_chars=self._settings.memory_read_chars,
+                )
+            )
+            if (
+                self._memory_store is not None
+                and self._memory_index is not None
+                and self._memory_retrieval is not None
+                and self._memory_usage is not None
+            )
+            else ()
+        )
         tools, search_tool, deferred_servers, tool_warnings = _build_tools(
             self._tool_root,
             self._tracker,
@@ -2650,6 +2961,7 @@ class Session:
             self._team_getter,
             recall=self._recall_tool,
             output_chars=self._settings.tool_output_chars,
+            memory_tools=memory_tools,
         )
         context: tuple[tuple[Path, str], ...] = ()
         if self._context_enabled:
@@ -2661,6 +2973,7 @@ class Session:
                 deferred_servers,
                 loaded.skills,
                 context,
+                self._memory_block_text,
             )
         else:
             system = self._base_system

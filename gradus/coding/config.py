@@ -72,6 +72,28 @@ ENV_SELECTOR = "GRADUS_SELECTOR"
 ENV_MAX_TURNS = "GRADUS_MAX_TURNS"
 #: Isolated client root for tests, benchmark runs, and portable profiles.
 ENV_HOME = "GRADUS_HOME"
+#: Persistent memory is opt-in until the feature completes its paired evaluation.
+ENV_MEMORY = "GRADUS_MEMORY"
+ENV_MEMORY_RECALL = "GRADUS_MEMORY_RECALL"
+ENV_MEMORY_PROACTIVE = "GRADUS_MEMORY_PROACTIVE"
+ENV_MEMORY_PINNED_CHARS = "GRADUS_MEMORY_PINNED_CHARS"
+ENV_MEMORY_RECALL_LIMIT = "GRADUS_MEMORY_RECALL_LIMIT"
+ENV_MEMORY_RECALL_CHARS = "GRADUS_MEMORY_RECALL_CHARS"
+ENV_MEMORY_BOOTSTRAP_TOKENS = "GRADUS_MEMORY_BOOTSTRAP_TOKENS"
+ENV_MEMORY_SEARCH_LIMIT = "GRADUS_MEMORY_SEARCH_LIMIT"
+ENV_MEMORY_EXCERPT_CHARS = "GRADUS_MEMORY_EXCERPT_CHARS"
+ENV_MEMORY_READ_CHARS = "GRADUS_MEMORY_READ_CHARS"
+ENV_MEMORY_BOOTSTRAP_RATIO = "GRADUS_MEMORY_BOOTSTRAP_RATIO"
+ENV_MEMORY_BOOTSTRAP_MIN = "GRADUS_MEMORY_BOOTSTRAP_MIN"
+ENV_MEMORY_BOOTSTRAP_MAX = "GRADUS_MEMORY_BOOTSTRAP_MAX"
+
+DEFAULT_MEMORY_PINNED_CHARS = 2_000
+DEFAULT_MEMORY_RECALL_LIMIT = 4
+DEFAULT_MEMORY_RECALL_CHARS = 2_400
+DEFAULT_MEMORY_BOOTSTRAP_TOKENS = 0
+DEFAULT_MEMORY_SEARCH_LIMIT = 8
+DEFAULT_MEMORY_EXCERPT_CHARS = 600
+DEFAULT_MEMORY_READ_CHARS = 4_000
 
 #: 配置文件字段到环境变量名的映射；两种入口共用一套校验。
 _FILE_KEYS = {
@@ -99,6 +121,19 @@ _FILE_KEYS = {
     "probe_limits": ENV_PROBE_LIMITS,
     "selector": ENV_SELECTOR,
     "max_turns": ENV_MAX_TURNS,
+    "memory_enabled": ENV_MEMORY,
+    "memory_recall_enabled": ENV_MEMORY_RECALL,
+    "memory_proactive": ENV_MEMORY_PROACTIVE,
+    "memory_pinned_budget_chars": ENV_MEMORY_PINNED_CHARS,
+    "memory_recall_limit": ENV_MEMORY_RECALL_LIMIT,
+    "memory_recall_max_chars": ENV_MEMORY_RECALL_CHARS,
+    "memory_bootstrap_tokens": ENV_MEMORY_BOOTSTRAP_TOKENS,
+    "memory_search_limit": ENV_MEMORY_SEARCH_LIMIT,
+    "memory_excerpt_chars": ENV_MEMORY_EXCERPT_CHARS,
+    "memory_read_chars": ENV_MEMORY_READ_CHARS,
+    "memory_bootstrap_ratio": ENV_MEMORY_BOOTSTRAP_RATIO,
+    "memory_bootstrap_min": ENV_MEMORY_BOOTSTRAP_MIN,
+    "memory_bootstrap_max": ENV_MEMORY_BOOTSTRAP_MAX,
 }
 
 #: `models` 数组里每一项允许的字段；比顶层少了 sandbox 相关项。
@@ -193,6 +228,20 @@ class Settings:
     recall_tokens: int | None = None
     #: 单个工具输出超过这个字符数就落盘换指针；`None` 表示用各工具自己的常量。
     tool_output_chars: int | None = None
+    #: Persistent memory is opt-in. Recall is enabled once the store itself is enabled.
+    memory_enabled: bool = False
+    memory_recall_enabled: bool = True
+    memory_proactive: str = "ask"
+    memory_pinned_budget_chars: int = DEFAULT_MEMORY_PINNED_CHARS
+    memory_recall_limit: int = DEFAULT_MEMORY_RECALL_LIMIT
+    memory_recall_max_chars: int = DEFAULT_MEMORY_RECALL_CHARS
+    memory_bootstrap_tokens: int = DEFAULT_MEMORY_BOOTSTRAP_TOKENS
+    memory_search_limit: int = DEFAULT_MEMORY_SEARCH_LIMIT
+    memory_excerpt_chars: int = DEFAULT_MEMORY_EXCERPT_CHARS
+    memory_read_chars: int = DEFAULT_MEMORY_READ_CHARS
+    memory_bootstrap_ratio: float | None = None
+    memory_bootstrap_min: int | None = None
+    memory_bootstrap_max: int | None = None
 
 
 @dataclass(frozen=True)
@@ -450,6 +499,64 @@ def load(
         summary_tokens=_optional_positive_int(values, ENV_SUMMARY_TOKENS),
         recall_tokens=_optional_positive_int(values, ENV_RECALL_TOKENS),
         tool_output_chars=_optional_positive_int(values, ENV_OUTPUT_CHARS),
+        memory_enabled=_flag(values, ENV_MEMORY, default=False),
+        memory_recall_enabled=_flag(values, ENV_MEMORY_RECALL, default=True),
+        memory_proactive=_memory_mode(values),
+        memory_pinned_budget_chars=_positive_int_or(
+            values,
+            ENV_MEMORY_PINNED_CHARS,
+            default=DEFAULT_MEMORY_PINNED_CHARS,
+            name="memory_pinned_budget_chars",
+        ),
+        memory_recall_limit=_positive_int_or(
+            values,
+            ENV_MEMORY_RECALL_LIMIT,
+            default=DEFAULT_MEMORY_RECALL_LIMIT,
+            name="memory_recall_limit",
+        ),
+        memory_recall_max_chars=_positive_int_or(
+            values,
+            ENV_MEMORY_RECALL_CHARS,
+            default=DEFAULT_MEMORY_RECALL_CHARS,
+            name="memory_recall_max_chars",
+        ),
+        memory_bootstrap_tokens=_positive_int_or(
+            values,
+            ENV_MEMORY_BOOTSTRAP_TOKENS,
+            default=DEFAULT_MEMORY_BOOTSTRAP_TOKENS,
+            name="memory_bootstrap_tokens",
+            allow_zero=True,
+        ),
+        memory_search_limit=_positive_int_or(
+            values,
+            ENV_MEMORY_SEARCH_LIMIT,
+            default=DEFAULT_MEMORY_SEARCH_LIMIT,
+            name="memory_search_limit",
+        ),
+        memory_excerpt_chars=_positive_int_or(
+            values,
+            ENV_MEMORY_EXCERPT_CHARS,
+            default=DEFAULT_MEMORY_EXCERPT_CHARS,
+            name="memory_excerpt_chars",
+        ),
+        memory_read_chars=_positive_int_or(
+            values,
+            ENV_MEMORY_READ_CHARS,
+            default=DEFAULT_MEMORY_READ_CHARS,
+            name="memory_read_chars",
+        ),
+        memory_bootstrap_ratio=_optional_ratio(
+            values,
+            ENV_MEMORY_BOOTSTRAP_RATIO,
+        ),
+        memory_bootstrap_min=_optional_positive_int(
+            values,
+            ENV_MEMORY_BOOTSTRAP_MIN,
+        ),
+        memory_bootstrap_max=_optional_positive_int(
+            values,
+            ENV_MEMORY_BOOTSTRAP_MAX,
+        ),
     )
 
 
@@ -579,6 +686,8 @@ def _read_config(config: str | Path | None) -> FileConfig:
             "probe_limits",
             "selector",
             "sandbox_network",
+            "memory_enabled",
+            "memory_recall_enabled",
         }:
             raw = "true" if raw else "false"
         if isinstance(raw, bool) or not isinstance(raw, (str, int)):
@@ -781,8 +890,9 @@ def _positive_int_or(
     *,
     default: int,
     name: str,
+    allow_zero: bool = False,
 ) -> int:
-    """读一个正整数配置；没给用默认值，给了就必须是正整数。"""
+    """读一个非负或正整数配置；没给用默认值，给了就必须在允许范围内。"""
     raw = str(values.get(key) or "").strip()
     if not raw:
         return default
@@ -790,8 +900,10 @@ def _positive_int_or(
         value = int(raw)
     except ValueError as exc:
         raise ConfigError(f"{name} 必须是正整数，当前为 {raw!r}") from exc
-    if value <= 0:
-        raise ConfigError(f"{name} 必须是正整数，当前为 {raw!r}")
+    minimum = 0 if allow_zero else 1
+    if value < minimum:
+        kind = "非负整数" if allow_zero else "正整数"
+        raise ConfigError(f"{name} 必须是{kind}，当前为 {raw!r}")
     return value
 
 
@@ -807,6 +919,19 @@ def _optional_positive_int(values: Mapping[str, str], name: str) -> int | None:
         raise ConfigError(f"{name} 必须是正整数，当前为 {raw!r}") from None
     if value <= 0:
         raise ConfigError(f"{name} 必须是正整数，当前为 {raw!r}")
+    return value
+
+
+def _optional_ratio(values: Mapping[str, str], name: str) -> float | None:
+    raw = values.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} 必须是 (0, 1] 内的小数") from exc
+    if not 0 < value <= 1:
+        raise ConfigError(f"{name} 必须是 (0, 1] 内的小数")
     return value
 
 
@@ -833,3 +958,14 @@ def _flag(values: Mapping[str, str], name: str, *, default: bool) -> bool:
     if text in {"0", "false", "no", "off"}:
         return False
     raise ConfigError(f"{name} 必须是 true / false，当前为 {raw!r}")
+
+
+def _memory_mode(values: Mapping[str, str]) -> str:
+    raw = values.get(ENV_MEMORY_PROACTIVE, "").strip().lower()
+    if not raw:
+        return "ask"
+    if raw not in {"ask", "auto", "off"}:
+        raise ConfigError(
+            f"{ENV_MEMORY_PROACTIVE} 必须是 ask / auto / off，当前为 {raw!r}"
+        )
+    return raw

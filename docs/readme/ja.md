@@ -101,13 +101,24 @@ uv run gradus-serve --port 8765 --token dev
 
 トークン込みのアドレスが出力されます。バンドルのビルド、開発プロキシ、トークンの規則、mock モード、モデル選択とテーマ切り替えは **[docs/web-ui.md](../../docs/web-ui.md)** を参照。
 
+### 🧠 永続メモリ
+
+Gradus は独立してインストールされる **[Mneme](https://github.com/xyzhhh123/Mneme)** パッケージで長期記憶を利用します。`uv sync` が固定リビジョンを導入し、メモリは既定で無効です。workspace の `.env` で有効化します：
+
+```ini
+GRADUS_MEMORY=true
+GRADUS_MEMORY_PROACTIVE=ask
+```
+
+`gradus` と `gradus-serve` に `memory` / `remember` / `forget` ツールと Web のメモリパネルが追加されます。データは既定で `~/.gradus/memory/` に保存され、`MNEME_HOME` で変更できます。管理コマンドは `uv run gradus-memory --help` を参照してください。
+
 ### 🧪 テストを実行する
 
 ```bash
 uv run pytest -q
 ```
 
-オフラインで 1002 件が約 95 秒で通過します。別に 15 件の実機チェックが既定でスキップされます。サンドボックス契約は `GRADUS_SANDBOX_LIVE=1`、コンテナテストは `GRADUS_DOCKER_LIVE=1` が必要です。
+オフラインで 1111 件が約 70 秒で通過します。別に 15 件の実機チェックが既定でスキップされます。サンドボックス契約は `GRADUS_SANDBOX_LIVE=1`、コンテナテストは `GRADUS_DOCKER_LIVE=1` が必要です。
 
 ## 🔒 サンドボックス
 
@@ -173,7 +184,7 @@ Gradus/
 └── web/      # ブラウザ用バンドル
 ```
 
-Python 3.13 · 実行時依存：`httpx`、`httpx2`、`jsonschema`、`mcp` · `uv` で管理。
+Python 3.13 · 実行時依存：`httpx`、`httpx2`、`jsonschema`、`mcp`、外部 `mneme` Git パッケージ · `uv` で管理。
 
 ## 📚 ドキュメント
 
