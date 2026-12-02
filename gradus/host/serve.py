@@ -876,6 +876,19 @@ class Connection:
             await self.handle_delete(str(command.get("id") or ""))
         elif kind == "model/select":
             await self.handle_model_select(str(command.get("id") or ""))
+        elif kind == "approval/mode":
+            if self.session is not None:
+                try:
+                    self.session.set_approval_mode(
+                        str(command.get("mode") or "")
+                    )
+                except ValueError as exc:
+                    await self.send("approval/error", {"message": str(exc)})
+                else:
+                    await self.send(
+                        "approval/state",
+                        {"mode": self.session.approval_mode},
+                    )
         elif kind == "settings/get":
             await self.handle_settings_get()
         elif kind == "settings/save":

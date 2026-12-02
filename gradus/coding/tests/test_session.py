@@ -185,6 +185,33 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Preserve existing uncommitted changes", text)
         self.assertIn("If verification cannot run", text)
 
+    async def test_approval_mode_persists_with_session(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "workspace"
+            root.mkdir()
+            sessions = Path(temp) / "sessions"
+            settings = replace(_settings(), approval_mode="ask")
+            one = await session.Session.connect(
+                settings,
+                workspace=root,
+                session_dir=sessions,
+            )
+            try:
+                one.set_approval_mode("auto")
+                path = one.session_path
+                self.assertIsNotNone(path)
+            finally:
+                await one.aclose()
+
+            resumed = await session.Session.connect(
+                settings,
+                resume=path,
+            )
+            try:
+                self.assertEqual(resumed.approval_mode, "auto")
+            finally:
+                await resumed.aclose()
+
     def test_project_context_cannot_close_its_own_wrapper(self):
         text = session._context_section(
             [

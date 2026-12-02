@@ -26,6 +26,7 @@ export const rendererPlugin: Plugin = {
       browseWorkspace: path => ctx.sessions.browseWorkspace(path),
       pickWorkspace: path => ctx.sessions.pickWorkspace(path),
       selectModel: id => ctx.sessions.selectModel(id),
+      setApprovalMode: mode => ctx.sessions.setApprovalMode(mode),
     }
 
     const renderSlot = (name: string, props: unknown, entryKey?: string) => {

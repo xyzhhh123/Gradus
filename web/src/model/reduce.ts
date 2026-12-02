@@ -1,4 +1,5 @@
 import type {
+  ApprovalModeWire,
   BrowsePayload,
   Frame,
   MessageWire,
@@ -68,6 +69,17 @@ export function reduce(state: SessionState, frame: Frame): SessionState {
         model: payload.active ?? state.model,
       }
     }
+    case 'approval/state': {
+      const payload = frame.payload as { mode: ApprovalModeWire }
+      return { ...state, approvalMode: payload.mode, error: null }
+    }
+    case 'approval/error': {
+      const payload = frame.payload as { message: string }
+      return {
+        ...state,
+        error: { kind: 'approval', message: payload.message },
+      }
+    }
     default:
       return state
   }
@@ -88,6 +100,7 @@ function fromSnapshot(state: SessionState, snapshot: Snapshot): SessionState {
     pendingConfirm: null,
     error: null,
     lastStopReason: snapshot.lastStopReason ?? null,
+    approvalMode: snapshot.approvalMode ?? 'ask',
   }
 }
 

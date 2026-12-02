@@ -225,6 +225,51 @@ class HookTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.block)
         self.assertIn("用户拒绝", result.reason)
 
+    async def test_auto_mode_skips_confirmation(self):
+        questions: list[str] = []
+
+        async def confirm(question: str) -> bool:
+            questions.append(question)
+            return False
+
+        hook = make_before_tool_call(
+            self.policy,
+            confirm,
+            approval_mode=lambda: "auto",
+        )
+
+        self.assertIsNone(await hook(self._context("write_file", {"path": "a.txt"})))
+        self.assertEqual(questions, [])
+
+    async def test_read_only_mode_blocks_ask_without_prompt(self):
+        questions: list[str] = []
+
+        async def confirm(question: str) -> bool:
+            questions.append(question)
+            return True
+
+        hook = make_before_tool_call(
+            self.policy,
+            confirm,
+            approval_mode=lambda: "read-only",
+        )
+
+        result = await hook(self._context("write_file", {"path": "a.txt"}))
+        self.assertTrue(result.block)
+        self.assertIn("只读模式", result.reason)
+        self.assertEqual(questions, [])
+
+    async def test_auto_mode_still_honors_hard_denials(self):
+        hook = make_before_tool_call(
+            self.policy,
+            None,
+            approval_mode=lambda: "auto",
+        )
+
+        result = await hook(self._context("read_file", {"path": ".env"}))
+        self.assertTrue(result.block)
+        self.assertIn("受保护", result.reason)
+
 
 class SanitizeTest(unittest.IsolatedAsyncioTestCase):
     def test_redacts_api_keys(self):

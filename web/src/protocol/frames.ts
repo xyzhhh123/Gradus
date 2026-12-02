@@ -10,6 +10,7 @@ export const PROTOCOL_VERSION = 1
 /** 宿主能弹系统「选择文件夹」对话框时才出现在 `capabilities` 里。 */
 export const CAPABILITY_PICK = 'workspace/pick'
 export const CAPABILITY_MEMORY_MANAGE = 'memory/manage'
+export const CAPABILITY_APPROVAL_MANAGE = 'approval/manage'
 
 export interface Frame<T = unknown> {
   /** 单调递增，从 1 开始；快照固定为 0。 */
@@ -21,6 +22,7 @@ export interface Frame<T = unknown> {
 export type ConnectionStatus = 'connecting' | 'open' | 'closed'
 
 export type SessionStatus = 'idle' | 'running' | 'error'
+export type ApprovalModeWire = 'read-only' | 'ask' | 'auto'
 
 export interface ToolCallWire {
   id: string
@@ -198,6 +200,8 @@ export interface Snapshot {
   model?: ModelSummary
   /** 最后一条助手消息的终止原因；旧后端没有这个字段。 */
   lastStopReason?: StopReasonWire | null
+  /** Current tool approval mode; old backends omit it. */
+  approvalMode?: ApprovalModeWire
 }
 
 export interface ConfirmRequest {
@@ -309,6 +313,7 @@ export type ClientCommand =
   | { type: 'session/rename'; id: string; title: string }
   | { type: 'session/delete'; id: string }
   | { type: 'model/select'; id: string }
+  | { type: 'approval/mode'; mode: ApprovalModeWire }
   | { type: 'settings/get' }
   | { type: 'settings/save'; models: ModelDraft[] }
   | { type: 'settings/preset'; preset: string }

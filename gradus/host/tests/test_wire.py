@@ -201,6 +201,7 @@ class WireTest(unittest.TestCase):
             sandbox_warning="network NOT isolated",
             workspace="/tmp/demo",
             settings=SimpleNamespace(spec=spec, models=()),
+            approval_mode="auto",
         )
 
         payload = snapshot_payload(session)
@@ -215,11 +216,13 @@ class WireTest(unittest.TestCase):
             "model": "kimi",
         }
         assert payload["lastStopReason"] == "length"
+        assert payload["approvalMode"] == "auto"
         assert payload["sandbox"] == {
             "backend": "restricted",
             "warning": "network NOT isolated",
         }
         assert "session/message" in payload["capabilities"]
+        assert "approval/manage" in payload["capabilities"]
 
 
 class UsageTotalsPayloadTest(unittest.TestCase):

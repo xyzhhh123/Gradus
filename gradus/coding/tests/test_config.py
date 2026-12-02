@@ -487,6 +487,21 @@ class ContextDetailConfigTest(unittest.TestCase):
         self.assertEqual(settings.tool_output_chars, 5_000)
 
 
+class ApprovalModeConfigTest(unittest.TestCase):
+    def test_default_is_ask(self):
+        self.assertEqual(load(env=FULL_ENV).approval_mode, "ask")
+
+    def test_accepts_supported_modes(self):
+        for mode in ("ask", "auto", "read-only"):
+            with self.subTest(mode=mode):
+                settings = load(env=dict(FULL_ENV, GRADUS_APPROVAL_MODE=mode))
+                self.assertEqual(settings.approval_mode, mode)
+
+    def test_rejects_unknown_mode(self):
+        with self.assertRaises(ConfigError):
+            load(env=dict(FULL_ENV, GRADUS_APPROVAL_MODE="sometimes"))
+
+
 class MemoryConfigTest(unittest.TestCase):
     def test_memory_is_opt_in_with_safe_defaults(self):
         settings = load(env=FULL_ENV)

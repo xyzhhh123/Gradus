@@ -125,10 +125,12 @@ from mneme import (
 )
 from .memory_context import MemoryServices, build_memory_services
 from .permissions import (
+    ApprovalMode,
     Confirm,
     Policy,
     make_after_tool_call,
     make_before_tool_call,
+    validate_approval_mode,
 )
 from .registry import ToolCatalog, ToolError
 from .retry import RetryPolicy, is_context_overflow, is_retryable
@@ -286,6 +288,7 @@ class SessionMeta:
     model: str
     workspace: str
     created_at: str
+    approval_mode: ApprovalMode = "ask"
 
 
 @dataclass(frozen=True)
@@ -997,6 +1000,7 @@ async def _connect_agent(
     change_ledger: WorkspaceChangeLedger | None = None,
     overflow_slot: list[bool] | None = None,
     completion_gate: CompletionGate | None = None,
+    approval_mode: list[str] | None = None,
 ) -> Agent:
     """按当前配置装配一个 `Agent`；压缩后重建也走这里，保证装配口径一致。"""
 
@@ -1040,7 +1044,15 @@ async def _connect_agent(
 
     hooks = AgentHooks(
         transform_messages=trim,
-        before_tool_call=make_before_tool_call(policy, confirm),
+        before_tool_call=make_before_tool_call(
+            policy,
+            confirm,
+            approval_mode=(
+                (lambda: approval_mode[0])
+                if approval_mode is not None
+                else None
+            ),
+        ),
         after_tool_call=make_after_tool_call(
             change_ledger,
             completion_gate,
@@ -1120,6 +1132,7 @@ class SessionFile:
             model=settings.spec.model,
             workspace=str(Path(workspace).expanduser().resolve()),
             created_at=now.isoformat(),
+            approval_mode=validate_approval_mode(settings.approval_mode),
         )
         path = folder / f"{name or session_id}.jsonl"
         # 同名子 agent 会跨团队运行复用名字；不覆盖上一份对话。
@@ -1134,6 +1147,7 @@ class SessionFile:
             "model": meta.model,
             "workspace": meta.workspace,
             "created_at": meta.created_at,
+            "approval_mode": meta.approval_mode,
         }
         with path.open("w", encoding="utf-8") as handle:
             handle.write(json.dumps(header, ensure_ascii=False) + "\n")
@@ -1182,6 +1196,7 @@ class SessionFile:
                 "prune",
                 "change",
                 "overflow",
+                "approval",
                 "leaf",
             }:
                 entries.append(payload)
@@ -1218,11 +1233,25 @@ class SessionFile:
         else:
             _validate_pairs(resolved, messages)
 
+        approval_entries = [
+            entry for entry in ordered if entry["type"] == "approval"
+        ]
+        raw_approval_mode = (
+            approval_entries[-1].get("mode")
+            if approval_entries
+            else header.get("approval_mode")
+        )
+        try:
+            approval_mode = validate_approval_mode(str(raw_approval_mode or "ask"))
+        except ValueError:
+            approval_mode = "ask"
+
         meta = SessionMeta(
             id=str(header.get("id", "")),
             model=str(header.get("model", "")),
             workspace=str(header.get("workspace", "")),
             created_at=str(header.get("created_at", "")),
+            approval_mode=approval_mode,
         )
         last_id = ordered[-1]["id"] if ordered else None
         loaded = cls(resolved, meta, messages, entry_ids, last_id, len(entries))
@@ -1383,6 +1412,26 @@ class SessionFile:
         }
         with self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        self._last_id = entry_id
+
+    def record_approval_mode(self, mode: str) -> None:
+        """Persist the current session approval mode."""
+        approval_mode = validate_approval_mode(mode)
+        if self._meta.approval_mode == approval_mode:
+            return
+        self._meta = replace(self._meta, approval_mode=approval_mode)
+        self._next_index += 1
+        entry_id = f"e{self._next_index}"
+        payload = {
+            "type": "approval",
+            "id": entry_id,
+            "parentId": self._last_id,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "mode": approval_mode,
+        }
+        with self._path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        self._known_ids.add(entry_id)
         self._last_id = entry_id
 
     def record_overflow(
@@ -1572,6 +1621,7 @@ class Session:
         overflow_slot: list[bool] | None = None,
         completion_gate: CompletionGate | None = None,
         memory: MemoryRuntime | None = None,
+        approval_mode: list[str] | None = None,
     ) -> None:
         self._agent = agent
         self._settings = settings
@@ -1581,6 +1631,11 @@ class Session:
         self._policy = policy
         self._tracker = tracker
         self._confirm = confirm
+        self._approval_mode: list[str] = (
+            approval_mode
+            if approval_mode is not None
+            else [validate_approval_mode(settings.approval_mode)]
+        )
         self._tools = tools
         self._tool_search = tool_search
         self._mcp = mcp_session
@@ -1735,6 +1790,13 @@ class Session:
             else _empty_memory_runtime()
         )
         policy = Policy(workspace=tool_root)
+        approval_mode = [
+            (
+                resume_log.meta.approval_mode
+                if resume_log is not None
+                else validate_approval_mode(settings.approval_mode)
+            )
+        ]
         tracker = FileTracker()
 
         if resume_log is not None:
@@ -1892,6 +1954,7 @@ class Session:
                 change_ledger=change_ledger,
                 overflow_slot=overflow_slot,
                 completion_gate=completion_gate,
+                approval_mode=approval_mode,
             )
         except BaseException:
             if mcp_session is not None:
@@ -1937,6 +2000,7 @@ class Session:
             overflow_slot=overflow_slot,
             completion_gate=completion_gate,
             memory=memory,
+            approval_mode=approval_mode,
         )
         # 工具在会话之前装配好，所以这里回填它要调用的人。
         recall_hooks.runner = session.recall
@@ -1957,6 +2021,16 @@ class Session:
     @property
     def policy(self) -> Policy:
         return self._policy
+
+    @property
+    def approval_mode(self) -> str:
+        return self._approval_mode[0]
+
+    def set_approval_mode(self, mode: str) -> None:
+        validated = validate_approval_mode(mode)
+        self._approval_mode[0] = validated
+        if self._log is not None:
+            self._log.record_approval_mode(validated)
 
     @property
     def session_path(self) -> Path | None:
@@ -2256,6 +2330,7 @@ class Session:
             compaction_slot=compaction_slot, change_ledger=change_ledger,
             overflow_slot=overflow_slot,
             completion_gate=completion_gate,
+            approval_mode=[self.approval_mode],
         )
         child = Session(
             agent,
@@ -2294,6 +2369,7 @@ class Session:
             change_ledger=change_ledger,
             overflow_slot=overflow_slot,
             completion_gate=completion_gate,
+            approval_mode=[self.approval_mode],
         )
         recall_hooks.runner = child.recall
         return child
@@ -2664,6 +2740,7 @@ class Session:
             change_ledger=self._change_ledger,
             overflow_slot=self._overflow_slot,
             completion_gate=self._completion_gate,
+            approval_mode=self._approval_mode,
         )
         self._tools = tools
         self._tool_search = search_tool
@@ -2991,6 +3068,7 @@ class Session:
             change_ledger=self._change_ledger,
             overflow_slot=self._overflow_slot,
             completion_gate=self._completion_gate,
+            approval_mode=self._approval_mode,
         )
 
         previous, self._agent = self._agent, agent
@@ -3033,6 +3111,7 @@ class Session:
             change_ledger=self._change_ledger,
             overflow_slot=self._overflow_slot,
             completion_gate=self._completion_gate,
+            approval_mode=self._approval_mode,
         )
         previous, self._agent = self._agent, agent
         self._settings = settings
@@ -3073,6 +3152,7 @@ class Session:
             change_ledger=fresh_ledger,
             overflow_slot=self._overflow_slot,
             completion_gate=self._completion_gate,
+            approval_mode=self._approval_mode,
         )
         previous, self._agent = self._agent, agent
         self._log = fresh

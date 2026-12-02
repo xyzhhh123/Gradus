@@ -1138,9 +1138,34 @@ button:disabled {
   height: 13px;
 }
 
-.tool-name {
-  font-weight: 500;
+.tool-variant-read .tool-icon {
+  color: var(--brand);
+}
+
+.tool-variant-write .tool-icon {
+  color: var(--warn);
+}
+
+.tool-variant-shell .tool-icon {
+  color: var(--success);
+}
+
+.tool-variant-search .tool-icon,
+.tool-variant-memory .tool-icon {
+  color: var(--text-2);
+}
+
+.tool-action {
   flex: none;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.tool-name {
+  flex: none;
+  font-family: var(--font-code);
+  font-size: var(--fs-11);
+  color: var(--text-caption);
 }
 
 .tool-summary {
@@ -1160,6 +1185,14 @@ button:disabled {
 .tool-badge {
   font-size: var(--fs-11);
   color: var(--warn);
+}
+
+.tool-badge-error {
+  color: var(--danger);
+}
+
+.tool-badge-cancelled {
+  color: var(--text-caption);
 }
 
 .tool-badge-muted {
@@ -1301,6 +1334,13 @@ button:disabled {
   white-space: nowrap;
 }
 
+.model-kind-icon,
+.model-option-kind {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
 .model-chevron {
   width: 12px;
   height: 12px;
@@ -1327,6 +1367,15 @@ button:disabled {
   border-radius: 12px;
   background: var(--bg-layer-1);
   box-shadow: var(--shadow-soft);
+}
+
+.approval-menu {
+  width: min(360px, 82vw);
+}
+
+.approval-menu .model-option-sub {
+  white-space: normal;
+  line-height: 1.35;
 }
 
 .model-option {
@@ -2046,6 +2095,41 @@ button:disabled {
   .composer,
   .approval {
     width: calc(100% - 32px);
+  }
+
+  .composer-bar,
+  .composer-meta {
+    min-width: 0;
+  }
+
+  .composer-meta {
+    flex: 1;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .composer-hint {
+    display: none;
+  }
+
+  .approval-select {
+    flex: 0 1 118px;
+  }
+
+  .model-select:not(.approval-select) {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .composer-meta .model-trigger {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .composer-meta .model-name {
+    flex: 1;
+    min-width: 0;
   }
 }
 

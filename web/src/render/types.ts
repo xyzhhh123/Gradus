@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { ApprovalModeWire } from '../protocol/frames'
 import type { SessionState } from '../model/state'
 
 /** 用户动作。组件拿到的是回调，不是服务对象。 */
@@ -20,6 +21,8 @@ export interface SessionActions {
   pickWorkspace(path: string): void
   /** 切换到某个候选模型；`id` 来自 `model/state`。 */
   selectModel(id: string): void
+  /** 切换当前会话的工具审批模式。 */
+  setApprovalMode(mode: ApprovalModeWire): void
 }
 
 /** 渲染子槽位：`entryKey` 用于 keyed 位。 */

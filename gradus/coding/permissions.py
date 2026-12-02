@@ -39,7 +39,9 @@ if TYPE_CHECKING:
 ToolOutcomeObserver = Callable[[str, bool], None]
 
 Action = Literal["allow", "ask", "deny"]
+ApprovalMode = Literal["ask", "auto", "read-only"]
 Confirm = Callable[[str], Awaitable[bool]]
+APPROVAL_MODES: tuple[ApprovalMode, ...] = ("ask", "auto", "read-only")
 
 READ_TOOLS = frozenset(
     {
@@ -221,7 +223,18 @@ class Policy:
         )
 
 
-def make_before_tool_call(policy: Policy, confirm: Confirm | None):
+def validate_approval_mode(value: str) -> ApprovalMode:
+    if value not in APPROVAL_MODES:
+        allowed = ", ".join(APPROVAL_MODES)
+        raise ValueError(f"approval mode must be one of {allowed}")
+    return value  # type: ignore[return-value]
+
+
+def make_before_tool_call(
+    policy: Policy,
+    confirm: Confirm | None,
+    approval_mode: Callable[[], str] | None = None,
+):
     """把策略接成 `AgentHooks.before_tool_call`。
 
     `confirm` 为 `None` 时，询问类调用直接拒绝。
@@ -236,6 +249,15 @@ def make_before_tool_call(policy: Policy, confirm: Confirm | None):
             return None
         if decision.action == "deny":
             return BeforeToolCallResult(block=True, reason=decision.reason)
+
+        mode = approval_mode() if approval_mode is not None else "ask"
+        if mode == "read-only":
+            return BeforeToolCallResult(
+                block=True,
+                reason=f"只读模式阻止了这次工具调用：{decision.reason}",
+            )
+        if mode == "auto":
+            return None
 
         if confirm is None:
             return BeforeToolCallResult(

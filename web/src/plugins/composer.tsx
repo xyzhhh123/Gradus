@@ -1,10 +1,119 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Plugin } from '@deepseek-ai/cordis'
-import type { ModelInfo } from '../protocol/frames'
+import {
+  CAPABILITY_APPROVAL_MANAGE,
+  type ApprovalModeWire,
+  type ModelInfo,
+} from '../protocol/frames'
 import type { RootProps } from '../render/types'
-import { CheckIcon, ChevronIcon, SendIcon, StopIcon } from '../icons'
+import {
+  CheckIcon,
+  ChevronIcon,
+  FileIcon,
+  PencilIcon,
+  SendIcon,
+  StopIcon,
+} from '../icons'
 
 const MAX_HEIGHT = 200
+
+const APPROVAL_OPTIONS: readonly {
+  id: ApprovalModeWire
+  label: string
+  description: string
+  Icon: typeof FileIcon
+}[] = [
+  {
+    id: 'read-only',
+    label: '只读',
+    description: '只允许读取与检索；写操作和命令直接拒绝',
+    Icon: FileIcon,
+  },
+  {
+    id: 'ask',
+    label: '每次确认',
+    description: '写操作和命令逐次请求批准',
+    Icon: PencilIcon,
+  },
+  {
+    id: 'auto',
+    label: '自动批准',
+    description: '自动放行原本需要确认的操作；危险边界仍然拒绝',
+    Icon: CheckIcon,
+  },
+]
+
+function ApprovalSelect({
+  mode,
+  disabled,
+  onSelect,
+}: {
+  mode: ApprovalModeWire
+  disabled: boolean
+  onSelect(mode: ApprovalModeWire): void
+}) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const current = APPROVAL_OPTIONS.find(option => option.id === mode) ?? APPROVAL_OPTIONS[1]
+  const CurrentIcon = current.Icon
+
+  useEffect(() => {
+    if (!open) return
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [open])
+
+  return (
+    <div className="model-select approval-select" ref={root}>
+      <button
+        type="button"
+        className={`model-trigger${open ? ' model-trigger-open' : ''}`}
+        title={disabled ? '生成中不能切换审批模式' : current.description}
+        aria-label={`访问模式，当前：${current.label}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen(value => !value)}
+      >
+        <CurrentIcon className="model-kind-icon" />
+        <span className="model-name">{current.label}</span>
+        <ChevronIcon className="model-chevron" />
+      </button>
+
+      {open && (
+        <div className="model-menu approval-menu" role="listbox">
+          {APPROVAL_OPTIONS.map(option => {
+            const Icon = option.Icon
+            const active = option.id === mode
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`model-option${active ? ' model-option-active' : ''}`}
+                onClick={() => {
+                  setOpen(false)
+                  if (!active) onSelect(option.id)
+                }}
+              >
+                <Icon className="model-option-kind" />
+                <span className="model-option-main">
+                  <span className="model-option-name">{option.label}</span>
+                  <span className="model-option-sub">{option.description}</span>
+                </span>
+                {active && <CheckIcon className="model-check" />}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** 模型选择器：贴在输入框左下的触发器 + 向上展开的列表。 */
 function ModelSelect({
@@ -129,6 +238,13 @@ function ComposerBlock({ state, actions }: RootProps) {
 
       <div className="composer-bar">
         <div className="composer-meta">
+          {state.capabilities.includes(CAPABILITY_APPROVAL_MANAGE) && (
+            <ApprovalSelect
+              mode={state.approvalMode}
+              disabled={running || offline}
+              onSelect={actions.setApprovalMode}
+            />
+          )}
           <ModelSelect
             models={state.models}
             activeId={state.activeModelId}

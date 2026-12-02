@@ -1,6 +1,7 @@
 import type { Plugin } from '@deepseek-ai/cordis'
 import { SessionStore } from '../model/session-store'
 import type { SessionState } from '../model/state'
+import type { ApprovalModeWire } from '../protocol/frames'
 
 export interface SessionsApi {
   getSnapshot(): SessionState
@@ -15,6 +16,7 @@ export interface SessionsApi {
   browseWorkspace(path: string): void
   pickWorkspace(path: string): void
   selectModel(id: string): void
+  setApprovalMode(mode: ApprovalModeWire): void
 }
 
 export const sessionsPlugin: Plugin = {
@@ -43,6 +45,8 @@ export const sessionsPlugin: Plugin = {
       browseWorkspace: path => ctx.connection.send({ type: 'workspace/browse', path }),
       pickWorkspace: path => ctx.connection.send({ type: 'workspace/pick', path }),
       selectModel: id => ctx.connection.send({ type: 'model/select', id }),
+      setApprovalMode: mode =>
+        ctx.connection.send({ type: 'approval/mode', mode }),
     }
 
     ctx.provide('sessions', sessions)

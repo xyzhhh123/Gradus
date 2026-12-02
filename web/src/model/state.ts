@@ -1,4 +1,5 @@
 import type {
+  ApprovalModeWire,
   BrowsePayload,
   ConnectionStatus,
   MessageWire,
@@ -56,6 +57,7 @@ export interface SessionState {
   error: { kind: string; message: string } | null
   /** 最后一轮模型调用的终止原因；`length` 表示输出被截断。 */
   lastStopReason: StopReasonWire | null
+  approvalMode: ApprovalModeWire
 }
 
 export function initialState(): SessionState {
@@ -79,5 +81,6 @@ export function initialState(): SessionState {
     pendingConfirm: null,
     error: null,
     lastStopReason: null,
+    approvalMode: 'ask',
   }
 }

@@ -82,6 +82,25 @@ describe('reduce', () => {
     })
   })
 
+  it('快照和批准状态帧同步审批模式', () => {
+    let state = reduce(
+      initialState(),
+      frame('session/snapshot', {
+        protocolVersion: 1,
+        capabilities: ['approval/manage'],
+        messages: [],
+        status: 'idle',
+        tools: [],
+        sandbox: { backend: 'restricted', warning: null },
+        approvalMode: 'read-only',
+      }),
+    )
+    expect(state.approvalMode).toBe('read-only')
+
+    state = reduce(state, frame('approval/state', { mode: 'auto' }))
+    expect(state.approvalMode).toBe('auto')
+  })
+
   it('并行批次的工具更新按 id 归属，不落到最后一张卡片', () => {
     let state = applyEvent(initialState(), { type: 'agent/start' })
     state = applyEvent(state, { type: 'turn/start', turn: 0 })

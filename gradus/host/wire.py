@@ -31,8 +31,8 @@ from ..ai.types import (
 
 PROTOCOL_VERSION = 1
 
-# 前端据此判断能不能显示某些内容；暂时只有回显用户消息。
-CAPABILITIES = ("session/message",)
+# 前端据此判断能不能显示某些内容。
+CAPABILITIES = ("session/message", "approval/manage")
 
 #: 可选能力：宿主能弹系统「选择文件夹」对话框时才会报出去。是否算数由
 #: `host/serve.py` 启动时探测一次决定；前端据此决定要不要显示「浏览…」。
@@ -230,6 +230,7 @@ def snapshot_payload(
         "workspace": str(session.workspace),
         "model": model_summary(session.settings),
         "lastStopReason": last_stop_reason,
+        "approvalMode": session.approval_mode,
         "sandbox": {
             "backend": session.sandbox_backend,
             "warning": session.sandbox_warning,

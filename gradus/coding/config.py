@@ -70,6 +70,8 @@ ENV_PROBE_LIMITS = "GRADUS_PROBE_LIMITS"
 ENV_SELECTOR = "GRADUS_SELECTOR"
 #: 一轮任务里最多几次模型请求；默认 20，长任务（如仓库级修复）要调大。
 ENV_MAX_TURNS = "GRADUS_MAX_TURNS"
+#: Default tool approval mode: ask / auto / read-only.
+ENV_APPROVAL_MODE = "GRADUS_APPROVAL_MODE"
 #: Isolated client root for tests, benchmark runs, and portable profiles.
 ENV_HOME = "GRADUS_HOME"
 #: Persistent memory is opt-in until the feature completes its paired evaluation.
@@ -121,6 +123,7 @@ _FILE_KEYS = {
     "probe_limits": ENV_PROBE_LIMITS,
     "selector": ENV_SELECTOR,
     "max_turns": ENV_MAX_TURNS,
+    "approval_mode": ENV_APPROVAL_MODE,
     "memory_enabled": ENV_MEMORY,
     "memory_recall_enabled": ENV_MEMORY_RECALL,
     "memory_proactive": ENV_MEMORY_PROACTIVE,
@@ -222,6 +225,9 @@ class Settings:
     selector: bool = True
     #: 一轮里最多几次模型请求。默认 20 够日常对话；仓库级修复要几十轮。
     max_turns: int = 20
+    #: Tool approval mode: ask every mutating/executing call, auto-approve,
+    #: or deny everything that would require approval.
+    approval_mode: str = "ask"
     #: 分层摘要与检索额度；`None` 表示用模块默认（3 层 / 窗口 10% 且不低于 2,000）。
     summary_layers: int | None = None
     summary_tokens: int | None = None
@@ -495,6 +501,7 @@ def load(
         max_turns=_positive_int_or(
             values, ENV_MAX_TURNS, default=20, name="max_turns"
         ),
+        approval_mode=_approval_mode(values),
         summary_layers=_optional_positive_int(values, ENV_SUMMARY_LAYERS),
         summary_tokens=_optional_positive_int(values, ENV_SUMMARY_TOKENS),
         recall_tokens=_optional_positive_int(values, ENV_RECALL_TOKENS),
@@ -967,5 +974,16 @@ def _memory_mode(values: Mapping[str, str]) -> str:
     if raw not in {"ask", "auto", "off"}:
         raise ConfigError(
             f"{ENV_MEMORY_PROACTIVE} 必须是 ask / auto / off，当前为 {raw!r}"
+        )
+    return raw
+
+
+def _approval_mode(values: Mapping[str, str]) -> str:
+    raw = values.get(ENV_APPROVAL_MODE, "").strip().lower()
+    if not raw:
+        return "ask"
+    if raw not in {"ask", "auto", "read-only"}:
+        raise ConfigError(
+            f"{ENV_APPROVAL_MODE} 必须是 ask / auto / read-only，当前为 {raw!r}"
         )
     return raw
