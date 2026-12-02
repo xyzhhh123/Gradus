@@ -33,6 +33,17 @@ export interface ToolResultWire {
   isError: boolean
 }
 
+/** 历史消息里随助手消息一起恢复的工具卡片。 */
+export interface ToolCardWire {
+  id: string
+  name: string
+  args: unknown
+  status: 'running' | 'done' | 'error' | 'cancelled'
+  partial: string
+  content?: string
+  durationMs?: number
+}
+
 export interface UsageWire {
   inputTokens: number
   outputTokens: number
@@ -51,6 +62,8 @@ export interface MessageWire {
   id: string
   role: 'user' | 'assistant'
   text: string
+  /** 仅 assistant 历史消息可能有：当时产生的工具调用卡片。 */
+  tools?: ToolCardWire[]
 }
 
 export type StopReasonWire =

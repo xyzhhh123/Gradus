@@ -134,6 +134,61 @@ class WireTest(unittest.TestCase):
             {"id": "m-3", "role": "assistant", "text": "回答"},
         ]
 
+    def test_history_rebuilds_tool_cards(self) -> None:
+        call = ToolCallBlock(
+            id="call-1",
+            name="read_file",
+            arguments={"path": "README.md"},
+        )
+        payload = history_payload(
+            (
+                UserMessage("read it"),
+                AssistantMessage(content=[call]),
+                ToolResultMessage(
+                    tool_call_id="call-1",
+                    content="NON_MEMORY_WORKSPACE_OK",
+                ),
+                AssistantMessage(content=[TextBlock(text="done")]),
+            )
+        )
+
+        assert payload == [
+            {"id": "m-0", "role": "user", "text": "read it"},
+            {
+                "id": "m-1",
+                "role": "assistant",
+                "text": "",
+                "tools": [
+                    {
+                        "id": "call-1",
+                        "name": "read_file",
+                        "args": {"path": "README.md"},
+                        "status": "done",
+                        "partial": "",
+                        "content": "NON_MEMORY_WORKSPACE_OK",
+                    }
+                ],
+            },
+            {"id": "m-3", "role": "assistant", "text": "done"},
+        ]
+
+    def test_history_marks_unfinished_tool_as_cancelled(self) -> None:
+        payload = history_payload(
+            (
+                AssistantMessage(
+                    content=[
+                        ToolCallBlock(
+                            id="call-cancelled",
+                            name="bash",
+                            arguments={"command": "sleep 10"},
+                        )
+                    ]
+                ),
+            )
+        )
+
+        assert payload[0]["tools"][0]["status"] == "cancelled"
+
     def test_snapshot_shape(self) -> None:
         spec = SimpleNamespace(provider="openai_compat", model="kimi")
         session = SimpleNamespace(

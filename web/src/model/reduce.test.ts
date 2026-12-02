@@ -43,6 +43,45 @@ describe('reduce', () => {
     expect(state.sandbox.backend).toBe('restricted')
   })
 
+  it('快照保留历史消息里的工具卡片', () => {
+    const state = reduce(
+      initialState(),
+      frame('session/snapshot', {
+        protocolVersion: 1,
+        capabilities: [],
+        messages: [
+          {
+            id: 'm1',
+            role: 'assistant',
+            text: '',
+            tools: [
+              {
+                id: 'call-1',
+                name: 'read_file',
+                args: { path: 'README.md' },
+                status: 'done',
+                partial: '',
+                content: 'NON_MEMORY_WORKSPACE_OK',
+              },
+            ],
+          },
+        ],
+        status: 'idle',
+        tools: ['read_file'],
+        sandbox: { backend: 'restricted', warning: null },
+      }),
+    )
+
+    expect(state.messages[0].tools?.[0]).toEqual({
+      id: 'call-1',
+      name: 'read_file',
+      args: { path: 'README.md' },
+      status: 'done',
+      partial: '',
+      content: 'NON_MEMORY_WORKSPACE_OK',
+    })
+  })
+
   it('并行批次的工具更新按 id 归属，不落到最后一张卡片', () => {
     let state = applyEvent(initialState(), { type: 'agent/start' })
     state = applyEvent(state, { type: 'turn/start', turn: 0 })
@@ -125,6 +164,34 @@ describe('reduce', () => {
     state = reduce(state, frame('session/message', { id: 'u1', role: 'user', text: '第二个问题' }))
 
     expect(state.messages.map(message => message.text)).toEqual(['第一轮', '第二个问题'])
+    expect(state.turns).toHaveLength(0)
+  })
+
+  it('新消息到达前，工具卡片也并入历史', () => {
+    let state = applyEvent(initialState(), { type: 'agent/start' })
+    state = applyEvent(state, { type: 'turn/start', turn: 0 })
+    state = applyEvent(state, {
+      type: 'tool/start',
+      call: { id: 'call-1', name: 'read_file', args: { path: 'README.md' } },
+    })
+    state = applyEvent(state, {
+      type: 'tool/end',
+      id: 'call-1',
+      result: { content: 'NON_MEMORY_WORKSPACE_OK', isError: false },
+    })
+    state = reduce(state, frame('session/message', { id: 'u1', role: 'user', text: 'next' }))
+
+    expect(state.messages[0]).toMatchObject({
+      role: 'assistant',
+      tools: [
+        {
+          id: 'call-1',
+          name: 'read_file',
+          status: 'done',
+          content: 'NON_MEMORY_WORKSPACE_OK',
+        },
+      ],
+    })
     expect(state.turns).toHaveLength(0)
   })
 

@@ -180,17 +180,23 @@ function updateLastTurn(
   return { ...state, turns }
 }
 
-/** 一轮结束后把助手文本并入历史：下一次提问时，旧内容不会消失或错位。 */
+/** 把助手文本和工具卡片并入历史：下一次提问或刷新后都不会消失或错位。 */
 function commitTurns(state: SessionState): SessionState {
-  const texts = state.turns.map(turn => turn.assistant.trim()).filter(text => text !== '')
-  if (texts.length === 0) return state
-
   const base = state.messages.length
-  const added: MessageWire[] = texts.map((text, offset) => ({
-    id: `a-${base}-${offset}`,
-    role: 'assistant',
-    text,
-  }))
+  const added: MessageWire[] = state.turns.flatMap((turn, offset) => {
+    const text = turn.assistant.trim()
+    if (!text && turn.tools.length === 0) return []
+    const message: MessageWire = {
+      id: `a-${base}-${offset}`,
+      role: 'assistant',
+      text,
+    }
+    if (turn.tools.length > 0) {
+      message.tools = turn.tools.map(tool => ({ ...tool }))
+    }
+    return [message]
+  })
+  if (added.length === 0) return state
   return { ...state, messages: [...state.messages, ...added], turns: [] }
 }
 

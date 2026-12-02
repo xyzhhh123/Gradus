@@ -98,7 +98,18 @@ function ConversationBlock({ state, actions, renderSlot }: RootProps) {
             <UserRow key={message.id} text={message.text} />
           ) : (
             <div key={message.id} className="assistant">
-              <Markdown text={message.text} />
+              {message.text && <Markdown text={message.text} />}
+              {(message.tools?.length ?? 0) > 0 && (
+                <div className="tools">
+                  {message.tools?.map(card => (
+                    <div key={card.id} className="tool">
+                      {renderSlot('tool.call.view', { card }, card.name) ?? (
+                        <ToolCallCard card={card} />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ),
         )}

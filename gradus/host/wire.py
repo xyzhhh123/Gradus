@@ -24,6 +24,7 @@ from ..ai.types import (
     TextBlock,
     TextDelta,
     ToolCallBlock,
+    ToolResultMessage,
     Usage,
     UserMessage,
 )
@@ -102,7 +103,8 @@ def encode_event(event: Any) -> dict[str, Any] | None:
 def message_payload(message: Message, *, message_id: str) -> dict[str, Any] | None:
     """历史消息 → `MessageWire`。
 
-    只保留文本：工具结果消息不单独呈现，等事件级日志补上后由工具卡片承担。
+    工具调用随产生它的助手消息一起下发；后续 `ToolResultMessage` 在
+    `history_payload()` 中补全对应卡片。
     """
     if isinstance(message, UserMessage):
         return {"id": message_id, "role": "user", "text": message.content}
@@ -110,18 +112,45 @@ def message_payload(message: Message, *, message_id: str) -> dict[str, Any] | No
         text = "".join(
             block.text for block in message.content if isinstance(block, TextBlock)
         )
-        if not text:
+        tools = [
+            {
+                "id": block.id,
+                "name": block.name,
+                "args": block.arguments,
+                "status": "cancelled",
+                "partial": "",
+            }
+            for block in message.content
+            if isinstance(block, ToolCallBlock)
+        ]
+        if not text and not tools:
             return None
-        return {"id": message_id, "role": "assistant", "text": text}
+        payload: dict[str, Any] = {
+            "id": message_id,
+            "role": "assistant",
+            "text": text,
+        }
+        if tools:
+            payload["tools"] = tools
+        return payload
     return None
 
 
 def history_payload(messages: tuple[Message, ...]) -> list[dict[str, Any]]:
     payloads: list[dict[str, Any]] = []
+    tools_by_id: dict[str, dict[str, Any]] = {}
     for index, message in enumerate(messages):
         payload = message_payload(message, message_id=f"m-{index}")
         if payload is not None:
             payloads.append(payload)
+            for tool in payload.get("tools", ()):
+                tools_by_id[tool["id"]] = tool
+            continue
+        if isinstance(message, ToolResultMessage):
+            tool = tools_by_id.get(message.tool_call_id)
+            if tool is not None:
+                tool["status"] = "error" if message.is_error else "done"
+                tool["content"] = message.content
     return payloads
 
 

@@ -8,19 +8,12 @@ import type {
   SessionInfo,
   SessionStatus,
   StopReasonWire,
+  ToolCardWire,
   UsageTotalsWire,
   UsageWire,
 } from '../protocol/frames'
 
-export interface ToolCard {
-  id: string
-  name: string
-  args: unknown
-  status: 'running' | 'done' | 'error' | 'cancelled'
-  partial: string
-  content?: string
-  durationMs?: number
-}
+export type ToolCard = ToolCardWire
 
 export interface TurnState {
   index: number
