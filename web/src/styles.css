@@ -1329,9 +1329,20 @@ button:disabled {
 }
 
 .model-name {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.model-primary {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.model-provider {
+  flex: none;
 }
 
 .model-kind-icon,
@@ -2130,6 +2141,10 @@ button:disabled {
   .composer-meta .model-name {
     flex: 1;
     min-width: 0;
+  }
+
+  .composer-meta .model-provider {
+    display: none;
   }
 }
 

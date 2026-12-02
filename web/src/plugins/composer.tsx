@@ -131,6 +131,8 @@ function ModelSelect({
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
+  const [primary, ...providerParts] = label.split(' · ')
+  const provider = providerParts.join(' · ')
 
   useEffect(() => {
     if (!open) return
@@ -152,7 +154,10 @@ function ModelSelect({
         aria-expanded={open}
         onClick={() => setOpen(value => !value)}
       >
-        <span className="model-name">{label}</span>
+        <span className="model-name" title={label}>
+          <span className="model-primary">{primary}</span>
+          {provider && <span className="model-provider"> · {provider}</span>}
+        </span>
         <ChevronIcon className="model-chevron" />
       </button>
 
