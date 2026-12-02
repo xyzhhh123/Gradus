@@ -486,14 +486,16 @@ class ContextDetailConfigTest(unittest.TestCase):
         self.assertEqual(settings.summary_layers, 4)
         self.assertEqual(settings.tool_output_chars, 5_000)
 
+
 _default_path_patch = None
+_original_gradus_home = config.gradus_home
 
 
 def setUpModule() -> None:
     """把默认配置路径指到不存在的文件，避免读到开发机上的 ~/.gradus/config.json。"""
     global _default_path_patch
     _default_path_patch = patch.object(
-        config, "default_config_path", lambda: Path("missing-gradus-config.json")
+        config, "gradus_home", lambda: Path("missing-gradus-home")
     )
     _default_path_patch.start()
 
@@ -1167,3 +1169,15 @@ class MaxTurnsTest(unittest.TestCase):
         for bad in ("0", "-1", "abc"):
             with self.assertRaises(ConfigError):
                 load(env=dict(FULL_ENV, GRADUS_MAX_TURNS=bad))
+
+
+class GradusHomeTest(unittest.TestCase):
+    def test_override_isolates_default_config_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with (
+                patch.object(config, "gradus_home", _original_gradus_home),
+                patch.dict(os.environ, {"GRADUS_HOME": str(root)}),
+            ):
+                self.assertEqual(config.gradus_home(), root)
+                self.assertEqual(config.default_config_path(), root / "config.json")

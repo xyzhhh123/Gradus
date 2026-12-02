@@ -50,13 +50,9 @@ class ToolResult:
     “把结果交回模型”的自动请求。它不会写入 `ToolResultMessage`，
     也不改变 `AgentDone.stop_reason`。
 
-    只有 `content` / `is_error` 会进入历史，模型下一轮只看到这两项。
-    `details` / `structured_content` / `usage` 只通过 `ToolExecutionEnd` 暴露给
-    UI、日志与统计；它们不进入历史，也不计入 `AgentDone.usage`。
-
-    **测试中**：富工具结果（`details` / `structured_content` / `usage` 以及
-    图片、多模态内容）目前只做透传，没有进入历史，接口可能调整。等真正需要
-    富结果时再扩展 `ToolResultMessage` 与各适配器。
+    `content` / `is_error` 以及编码后的 `structured_content` 会进入历史；
+    原始 `details` / `usage` 只通过 `ToolExecutionEnd` 暴露给 UI、日志与统计。
+    图片、多模态内容仍需要扩展 `ToolResultMessage` 与各 Provider 适配器。
     """
 
     content: str
@@ -95,6 +91,8 @@ class ToolCapability:
     retryable: bool = False
     #: Effects happen through nested tools that re-enter the same policy gate.
     contained_effects: bool = False
+    #: Arguments named `path` / `paths` use the workspace-relative contract.
+    workspace_paths: bool = False
 
     @property
     def read_only(self) -> bool:

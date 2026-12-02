@@ -35,10 +35,11 @@ ai/       Provider、内部协议
 - 工具可选能力会进入权限判断、Codemode 声明与运行时调度；
 - 支持多文件精确上下文补丁，并把结构化工作区变更写入会话账本；
 - 文件、搜索与 patch 工具只接受 workspace-relative POSIX 路径，边界处解析成副本内 canonical 路径，并拒绝绝对路径、盘符、UNC、`..` 和 symlink 越界；
+- 默认禁止读取 `.gradus/*` 内部状态（spill artifact 除外），并递归脱敏结构化工具结果中的敏感字符串；
 - 连接 `.gradus/mcp.json` 中列出的 MCP server（项目配置首次确认后记住），按 server / `toolExposure` 策略暴露工具：默认 `deferred`；codemode 可在一次脚本里搜索并调用 deferred 工具，`tool_search` 则用于把匹配工具声明出来以便后续反复直接调用；配了 `oauth` 的 HTTP server 走浏览器授权，token 存在 `~/.gradus/mcp-auth.json`；
 - 从 `<workspace>/.gradus/extensions` 动态加载扩展（需信任）——Python 工具、Markdown 斜杠命令、`SKILL.md` 技能；`/reload` 可不重启重新加载；
 - 从 workspace 及其上级目录读 `AGENTS.override.md` / `AGENTS.md` / `CLAUDE.md`，按「根 -> workspace」拼进系统提示（不需要信任；作为低优先级项目指导，不能覆盖安全边界或用户指令）；
-- 命令与 `codemode` 走可替换的执行环境：`restricted`（Windows，免管理员：读跟随当前账户、写只在副本里；**不阻断网络**）、`appcontainer`（Windows 零安装，已弃用）、`local`（宿主）、`docker`（长驻容器、默认断网、限制内存 / CPU / 进程数、不继承宿主环境变量；**测试中**，保留为跨平台备用）；local 下的 Codemode 会明确标记为非安全沙箱并要求外层确认；拿不到所选后端时不回落 local，直接禁用命令类工具并告警；
+- 命令与 `codemode` 走可替换的执行环境：`restricted`（Windows，免管理员：读跟随当前账户、写只在副本里；**不阻断网络**）、`appcontainer`（Windows 零安装，已弃用）、`local`（宿主）、`docker`（长驻容器、默认断网、drop capabilities、no-new-privileges、只读根文件系统与受限 tmpfs、限制内存 / CPU / 进程数、不继承宿主环境变量；**测试中**，保留为跨平台备用）；local 下的 Codemode 会明确标记为非安全沙箱并要求外层确认；拿不到所选后端时不回落 local，直接禁用命令类工具并告警；
 - 命令行入口。
 
 不负责：
@@ -102,6 +103,7 @@ gradus/coding/
 ├── cli.py              # 命令行入口
 ├── tools/
 │   ├── files.py        # read_file / write_file / edit / apply_patch / delete_file
+│   ├── gitdiff.py      # 只读 status/stat/patch/check
 │   ├── spill.py        # 会话拥有的超长输出落盘
 │   ├── search.py       # grep / glob
 │   ├── shell.py        # bash / powershell

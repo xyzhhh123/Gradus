@@ -70,9 +70,8 @@ ENV_PROBE_LIMITS = "GRADUS_PROBE_LIMITS"
 ENV_SELECTOR = "GRADUS_SELECTOR"
 #: 一轮任务里最多几次模型请求；默认 20，长任务（如仓库级修复）要调大。
 ENV_MAX_TURNS = "GRADUS_MAX_TURNS"
-
-#: 默认配置文件，放在用户目录，避免把 key 提交进仓库。
-CONFIG_RELPATH = Path(".gradus") / "config.json"
+#: Isolated client root for tests, benchmark runs, and portable profiles.
+ENV_HOME = "GRADUS_HOME"
 
 #: 配置文件字段到环境变量名的映射；两种入口共用一套校验。
 _FILE_KEYS = {
@@ -544,14 +543,19 @@ def gradus_home() -> Path:
     """客户端自己的根目录（`~/.gradus`）。
 
     配置、信任记录、用户级扩展都从这里推导，避免各自写 `Path.home() / ".gradus"`
-    ——以后要支持 `GRADUS_HOME` 时只改这一个地方。
+    ——`GRADUS_HOME` 可覆盖，供隔离评测和便携 profile 使用。
     """
-    return Path.home() / ".gradus"
+    override = os.environ.get(ENV_HOME, "").strip()
+    return (
+        Path(override).expanduser().resolve()
+        if override
+        else Path.home() / ".gradus"
+    )
 
 
 def default_config_path() -> Path:
     """默认配置文件；不存在表示只用环境变量。"""
-    return Path.home() / CONFIG_RELPATH
+    return gradus_home() / "config.json"
 
 
 def _read_config(config: str | Path | None) -> FileConfig:
@@ -571,6 +575,12 @@ def _read_config(config: str | Path | None) -> FileConfig:
     for key, raw in payload.items():
         if key in ("models", "active", "headers"):
             continue
+        if isinstance(raw, bool) and key in {
+            "probe_limits",
+            "selector",
+            "sandbox_network",
+        }:
+            raw = "true" if raw else "false"
         if isinstance(raw, bool) or not isinstance(raw, (str, int)):
             raise ConfigError(f"{path}: '{key}' 必须是字符串或整数")
         values[_FILE_KEYS[key]] = _expand(str(raw), path, key)
@@ -765,7 +775,13 @@ def _positive_int_or_none(values: Mapping[str, str], name: str) -> int | None:
         raise ConfigError(f"{name} 必须是正整数，当前为 {raw!r}")
     return value
 
-def _positive_int_or(values: Mapping[str, str], key: str, *, default: int, name: str) -> int:
+def _positive_int_or(
+    values: Mapping[str, str],
+    key: str,
+    *,
+    default: int,
+    name: str,
+) -> int:
     """读一个正整数配置；没给用默认值，给了就必须是正整数。"""
     raw = str(values.get(key) or "").strip()
     if not raw:

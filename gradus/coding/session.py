@@ -126,6 +126,7 @@ from .tasks import Task, TaskGraph
 from .tools.background import create_check_background_tool
 from .tools.codemode import create_codemode_tool
 from .tools.files import FileTracker, create_file_tools
+from .tools.gitdiff import GitDiffTool
 from .tools.mcp_resources import create_mcp_resource_tools
 from .tools.multiagent import create_multiagent_tools
 from .selector import select_ids
@@ -374,6 +375,11 @@ def _tool_guidance(
             "- recall_history reads history that has been compacted away. Pass entry ids "
             "or a keyword query when older evidence is missing."
         )
+    if "git_diff" in names:
+        lines.append(
+            "- After changing files, use git_diff status/stat/patch to inspect the "
+            "whole workspace change before finishing; it excludes .gradus state."
+        )
     if "spawn_agent" in names and "create_task" in names:
         lines.append(
             "- Sub-agent orchestration is available. Decide up front whether splitting the "
@@ -450,6 +456,8 @@ def _build_tools(
             display_root=root,
         )
         spill_store.cleanup_stale()
+    if (root / ".git").exists():
+        catalog.add(GitDiffTool(root, spill_store))
     file_guard = None
     if team is not None:
         resolved_root = Path(root).resolve()
@@ -570,6 +578,32 @@ async def _build_environment(
     if backend == "auto":
         backend = await _pick_backend()
 
+    async def unavailable(
+        message: str,
+        *,
+        full_git: bool,
+    ) -> tuple[
+        Environment | None,
+        str | None,
+        tuple[str, ...],
+        workspace.WorkspaceCopy | None,
+    ]:
+        """Keep file edits transactional when a requested backend cannot start."""
+        try:
+            copy = await workspace.create(
+                root,
+                use_worktree=not full_git,
+                include_git=full_git,
+            )
+        except OSError as exc:
+            return (
+                None,
+                f"{message}; workspace copy unavailable: {exc}",
+                (),
+                None,
+            )
+        return None, message, (), copy
+
     if backend == "local":
         if settings.sandbox == "auto":
             return (
@@ -584,24 +618,25 @@ async def _build_environment(
         # attach 到外部给的容器：不建副本（容器本身一次性），文件工具直接读写宿主 workspace
         container = settings.sandbox_container.strip()
         if not container:
-            return (
-                None,
-                "sandbox exec: no container configured; bash / powershell / codemode "
-                "are disabled",
-                (),
-                None,
+            return await unavailable(
+                "sandbox exec: no container configured; bash / powershell / "
+                "codemode are disabled",
+                full_git=True,
             )
-        return (
-            ExecEnvironment(
-                container,
-                workspace=root,
-                container_workspace=settings.sandbox_container_workspace,
-                python=settings.sandbox_container_python,
-            ),
-            None,
-            (),
-            None,
+        exec_env = ExecEnvironment(
+            container,
+            workspace=root,
+            container_workspace=settings.sandbox_container_workspace,
+            python=settings.sandbox_container_python,
         )
+        problem = await exec_env.preflight()
+        if problem is not None:
+            return await unavailable(
+                f"sandbox exec unavailable: {problem}; "
+                "bash / powershell / codemode are disabled",
+                full_git=True,
+            )
+        return (exec_env, None, (), None)
 
     if backend in ("restricted", "appcontainer"):
         problem = (
@@ -610,22 +645,18 @@ async def _build_environment(
             else appcontainer.problem()
         )
         if problem is not None:
-            return (
-                None,
+            return await unavailable(
                 f"sandbox {backend} unavailable: {problem}; "
                 "bash / powershell / codemode are disabled",
-                (),
-                None,
+                full_git=backend == "docker",
             )
     else:
         problem = await docker_problem()
         if problem is not None:
-            return (
-                None,
+            return await unavailable(
                 f"sandbox docker unavailable: {problem}; "
                 "bash / powershell / codemode are disabled",
-                (),
-                None,
+                full_git=True,
             )
 
     notes: list[str] = []
@@ -635,7 +666,11 @@ async def _build_environment(
     await asyncio.to_thread(cleanup_temp)
     removed_workspaces = await workspace.cleanup_orphans()
     try:
-        copy = await workspace.create(root)
+        copy = await workspace.create(
+            root,
+            use_worktree=backend != "docker",
+            include_git=backend == "docker",
+        )
     except OSError as exc:
         notes.append(f"sandbox workspace unavailable: {exc}; using the real workspace")
 
@@ -752,7 +787,6 @@ def _compose_system(
     if guidance:
         parts.append(f"Current tool guidance:\n{guidance}")
     return "\n\n".join(parts)
-
 
 async def probe_limits(settings: Settings) -> Settings:
     """向端点要一次模型能力上限，拿得到就写回 `spec`（`probe_limits` 打开时用）。
@@ -2307,7 +2341,7 @@ class Session:
             self._tasks,
             self._team_getter,
             recall=self._recall_tool,
-            skills=loaded.skills,
+            skills=self._extensions.skills,
             skill_usage=self._skill_usage,
             output_chars=self._settings.tool_output_chars,
         )

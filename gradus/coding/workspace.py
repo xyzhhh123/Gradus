@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import asyncio
 import filecmp
+import hashlib
 import json
 import os
 import shutil
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,6 +70,7 @@ class WorkspaceSync:
 
     applied: tuple[str, ...] = ()
     deleted: tuple[str, ...] = ()
+    conflicts: tuple[str, ...] = ()
     error: str | None = None
     kept: Path | None = None
 
@@ -87,6 +90,7 @@ class WorkspaceCopy:
         worktree: bool,
         extra: tuple[str, ...] = (),
         baseline: tuple[str, ...] = (),
+        baseline_hashes: dict[str, str] | None = None,
     ) -> None:
         self._host = host
         self._path = path
@@ -95,6 +99,7 @@ class WorkspaceCopy:
         self._extra = frozenset(extra)
         #: 复制模式建副本时副本里的文件（相对路径），用来区分删除与宿主新建。
         self._baseline = frozenset(baseline)
+        self._baseline_hashes = dict(baseline_hashes or {})
 
     @property
     def path(self) -> Path:
@@ -160,6 +165,34 @@ class WorkspaceCopy:
         removed = [name for name in self._extra if not (self._path / name).exists()]
         deleted.extend(removed)
 
+        conflicts: list[str] = []
+        for name in copied:
+            target = self._host / name
+            expected = self._baseline_hashes.get(name)
+            if (
+                expected is None
+                or target.is_symlink()
+                or not target.is_file()
+                or _hash_file(target) != expected
+            ):
+                conflicts.append(name)
+        for name in removed:
+            target = self._host / name
+            expected = self._baseline_hashes.get(name)
+            if (target.exists() or target.is_symlink()) and (
+                expected is None
+                or target.is_symlink()
+                or not target.is_file()
+                or _hash_file(target) != expected
+            ):
+                conflicts.append(name)
+        if conflicts:
+            return WorkspaceSync(
+                conflicts=tuple(sorted(set(conflicts))),
+                error="host untracked files changed since the workspace copy was created",
+                kept=self._path,
+            )
+
         if patched:
             diff = await _git(
                 [
@@ -214,6 +247,38 @@ class WorkspaceCopy:
 
         deleted = sorted(self._baseline - current)
 
+        conflicts: list[str] = []
+        for relative in created:
+            target = self._host / relative
+            if target.exists() or target.is_symlink():
+                conflicts.append(relative)
+        for relative in changed:
+            target = self._host / relative
+            expected = self._baseline_hashes.get(relative)
+            if (
+                expected is None
+                or target.is_symlink()
+                or not target.is_file()
+                or _hash_file(target) != expected
+            ):
+                conflicts.append(relative)
+        for relative in deleted:
+            target = self._host / relative
+            expected = self._baseline_hashes.get(relative)
+            if (target.exists() or target.is_symlink()) and (
+                expected is None
+                or target.is_symlink()
+                or not target.is_file()
+                or _hash_file(target) != expected
+            ):
+                conflicts.append(relative)
+        if conflicts:
+            return WorkspaceSync(
+                conflicts=tuple(sorted(set(conflicts))),
+                error="host files changed since the workspace copy was created",
+                kept=self._path,
+            )
+
         for relative in (*created, *changed):
             target = self._host / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -224,21 +289,46 @@ class WorkspaceCopy:
         return WorkspaceSync(applied=tuple(created + changed), deleted=tuple(deleted))
 
 
-async def create(host: str | Path) -> WorkspaceCopy:
+async def create(
+    host: str | Path,
+    *,
+    use_worktree: bool = True,
+    include_git: bool = False,
+) -> WorkspaceCopy:
     """为 `host` 建一份副本：git 仓库根用 worktree，其余复制。"""
     root = Path(host).expanduser().resolve()
     path = _new_dir()
 
     try:
-        if await _is_git_root(root) and await _add_worktree(root, path):
+        if (
+            use_worktree
+            and await _is_git_root(root)
+            and await _add_worktree(root, path)
+        ):
             extra = await _copy_untracked(root, path)
             _write_marker(path, root, worktree=True)
-            return WorkspaceCopy(root, path, worktree=True, extra=extra)
+            return WorkspaceCopy(
+                root,
+                path,
+                worktree=True,
+                extra=extra,
+                baseline_hashes=await asyncio.to_thread(
+                    _hash_files, path, extra
+                ),
+            )
 
-        await asyncio.to_thread(_copy_tree, root, path)
+        await asyncio.to_thread(_copy_tree, root, path, include_git=include_git)
         baseline = tuple(await asyncio.to_thread(_walk_files, path))
         _write_marker(path, root, worktree=False)
-        return WorkspaceCopy(root, path, worktree=False, baseline=baseline)
+        return WorkspaceCopy(
+            root,
+            path,
+            worktree=False,
+            baseline=baseline,
+            baseline_hashes=await asyncio.to_thread(
+                _hash_files, path, baseline
+            ),
+        )
     except BaseException:
         await asyncio.to_thread(shutil.rmtree, path, True)
         _remove_marker(path)
@@ -337,7 +427,7 @@ def _copy_files(host: Path, path: Path, relatives: list[str]) -> tuple[str, ...]
     for relative in relatives:
         source = host / relative
         target = path / relative
-        if target.exists() or not source.is_file():
+        if source.is_symlink() or target.exists() or not source.is_file():
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
@@ -345,13 +435,14 @@ def _copy_files(host: Path, path: Path, relatives: list[str]) -> tuple[str, ...]
     return tuple(copied)
 
 
-def _copy_tree(source: Path, target: Path) -> None:
+def _copy_tree(source: Path, target: Path, *, include_git: bool = False) -> None:
+    skipped = COPY_SKIP - ({".git"} if include_git else set())
     shutil.copytree(
         source,
         target,
         symlinks=True,
         dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns(*COPY_SKIP),
+        ignore=shutil.ignore_patterns(*skipped),
     )
 
 
@@ -359,7 +450,7 @@ def _walk_files(root: Path) -> list[str]:
     """相对路径列表；跳过 `COPY_SKIP` 里的目录。"""
     files: list[str] = []
     for path in root.rglob("*"):
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             continue
         relative = path.relative_to(root)
         if any(part in COPY_SKIP for part in relative.parts):
@@ -369,7 +460,7 @@ def _walk_files(root: Path) -> list[str]:
 
 
 def _same_file(left: Path, right: Path) -> bool:
-    """先看大小与 mtime，再按内容确认，避免把复制时间差当成改动。"""
+    """Compare file contents without trusting timestamp resolution."""
     try:
         left_stat = left.stat()
         right_stat = right.stat()
@@ -377,9 +468,27 @@ def _same_file(left: Path, right: Path) -> bool:
         return False
     if left_stat.st_size != right_stat.st_size:
         return False
-    if left_stat.st_mtime_ns == right_stat.st_mtime_ns:
-        return True
     return filecmp.cmp(left, right, shallow=False)
+
+
+def _hash_file(path: Path) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _hash_files(root: Path, relatives: Sequence[str]) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for relative in relatives:
+        value = _hash_file(root / relative)
+        if value is not None:
+            hashes[relative] = value
+    return hashes
 
 
 def _root_dir() -> Path:

@@ -47,6 +47,7 @@ READ_TOOLS = frozenset(
         "grep",
         "glob",
         "tool_search",
+        "git_diff",
         # 召回只读已压缩的历史，不产生任何副作用。
         "recall_history",
         "check_background",
@@ -123,12 +124,30 @@ class Policy:
         return replace(self, capabilities=capabilities)
 
     def decide(self, tool_name: str, arguments: dict[str, Any]) -> Decision:
-        paths = _argument_paths(arguments)
+        capability = self.capabilities.get(tool_name)
+        read_only_paths = (
+            capability.read_only
+            if capability is not None
+            else tool_name in self.read_tools
+        )
+        workspace_paths = (
+            capability.workspace_paths
+            if capability is not None
+            else tool_name in self.read_tools or tool_name in self.write_tools
+        )
+        paths = _argument_paths(arguments) if workspace_paths else ()
         resolved_paths: list[tuple[str, Path]] = []
         for path in paths:
             try:
                 resolved_paths.append(
-                    (path, workspace_path(self.workspace, path))
+                    (
+                        path,
+                        workspace_path(
+                            self.workspace,
+                            path,
+                            allow_root=read_only_paths,
+                        ),
+                    )
                 )
             except WorkspacePathError as exc:
                 return Decision("deny", str(exc))
@@ -144,7 +163,6 @@ class Policy:
         if denied is not None:
             return Decision("deny", f"受保护的路径：{denied}")
 
-        capability = self.capabilities.get(tool_name)
         mutates = (
             capability.mutates_workspace
             if capability is not None
@@ -188,6 +206,13 @@ class Policy:
             relative = resolved.relative_to(self.workspace).as_posix()
         except ValueError:
             relative = resolved.as_posix()
+
+        folded = relative.casefold()
+        if folded == ".gradus" or folded.startswith(".gradus/"):
+            return not (
+                folded == ".gradus/spill"
+                or folded.startswith(".gradus/spill/")
+            )
 
         return any(
             fnmatch.fnmatch(resolved.name, pattern)
@@ -273,6 +298,24 @@ def sanitize_result(content: str) -> str:
     return content
 
 
+def sanitize_value(value: Any) -> Any:
+    """Recursively sanitize strings in structured result values."""
+    if isinstance(value, str):
+        return sanitize_result(value)
+    if isinstance(value, dict):
+        return {
+            sanitize_value(key): sanitize_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [sanitize_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(sanitize_value(item) for item in value)
+    if isinstance(value, set):
+        return {sanitize_value(item) for item in value}
+    return value
+
+
 _SOURCE_SUFFIXES = (
     ".py",
     ".js",
@@ -297,6 +340,10 @@ _REDIRECT = re.compile(
     r"(?:^|[;&|]\s*|\s)(?:\d?>\s*|\d?>>\s*)(?P<path>\"[^\"]+\"|'[^']+'|[^\s;&|]+)"
 )
 _TEE = re.compile(r"(?:^|[;&|]\s*|\s)tee(?:\s+-[a-zA-Z]+)*\s+(?P<path>[^\s;&|]+)")
+_PS_SOURCE_WRITE = re.compile(
+    r"(?i)(?:^|[;&|]\s*|\s)(?:Set-Content|Add-Content|Out-File|Clear-Content)"
+    r"(?P<body>[^;&|\r\n]*)"
+)
 
 
 def _unquote(value: str) -> str:
@@ -326,6 +373,12 @@ def detect_shell_source_writes(command: str) -> tuple[str, ...]:
         path = _unquote(match.group("path"))
         if _is_source_path(path):
             found.append(path)
+    for match in _PS_SOURCE_WRITE.finditer(command):
+        for token in _shell_tokens(match.group("body")):
+            path = _unquote(token)
+            if _is_source_path(path):
+                found.append(path)
+                break
 
     lowered = command.lower()
     if re.search(r"\b(?:sed|perl)\b[^;&|]*\s-[a-z]*i", lowered):
@@ -374,6 +427,8 @@ def make_after_tool_call(
         if tool_outcome is not None:
             tool_outcome(context.call.name, context.result.is_error)
         sanitized = sanitize_result(context.result.content)
+        structured = sanitize_value(context.result.structured_content)
+        details = sanitize_value(context.result.details)
         guidance = ""
         if context.call.name in {"bash", "powershell"}:
             command = str(context.arguments.get("command") or "")
@@ -386,8 +441,16 @@ def make_after_tool_call(
                     "edit or apply_patch; keep Bash for builds, tests, git, and "
                     "commands that cannot be expressed by the file tools."
                 )
-        if sanitized == context.result.content and not guidance:
+        rich_changed = (
+            structured != context.result.structured_content
+            or details != context.result.details
+        )
+        if sanitized == context.result.content and not guidance and not rich_changed:
             return None
-        return AfterToolCallResult(content=sanitized + guidance)
+        return AfterToolCallResult(
+            content=sanitized + guidance,
+            structured_content=structured,
+            details=details,
+        )
 
     return after_tool_call

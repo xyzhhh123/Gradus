@@ -82,6 +82,16 @@ class CopyModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report.deleted, ())
         self.assertTrue((self.host / "later.txt").exists())
 
+    async def test_host_concurrent_modification_blocks_merge(self):
+        (self.copy.path / "a.txt").write_text("copy\n", encoding="utf-8")
+        (self.host / "a.txt").write_text("user\n", encoding="utf-8")
+
+        report = await self.copy.sync()
+
+        self.assertIsNotNone(report.error)
+        self.assertEqual(report.conflicts, ("a.txt",))
+        self.assertEqual((self.host / "a.txt").read_text("utf-8"), "user\n")
+
     async def test_discard_removes_copy(self):
         path = self.copy.path
 
@@ -143,6 +153,16 @@ class WorktreeModeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(".env", report.applied)
         self.assertEqual((self.host / ".env").read_text(encoding="utf-8"), "KEY=2\n")
 
+    async def test_host_concurrent_untracked_modification_blocks_merge(self):
+        (self.copy.path / ".env").write_text("COPY=1\n", encoding="utf-8")
+        (self.host / ".env").write_text("USER=1\n", encoding="utf-8")
+
+        report = await self.copy.sync()
+
+        self.assertIsNotNone(report.error)
+        self.assertEqual(report.conflicts, (".env",))
+        self.assertEqual((self.host / ".env").read_text("utf-8"), "USER=1\n")
+
     async def test_deleted_untracked_file_is_removed_on_host(self):
         (self.copy.path / ".env").unlink()
 
@@ -160,6 +180,22 @@ class WorktreeModeTest(unittest.IsolatedAsyncioTestCase):
         listed = await _run(GIT, "worktree", "list", "--porcelain", cwd=self.host)
         self.assertNotIn(str(path).replace("\\", "/").lower(), listed.replace("\\", "/").lower())
         self.assertFalse(path.exists())
+
+    async def test_docker_copy_contains_a_usable_git_directory(self):
+        copy = await workspace.create(
+            self.host,
+            use_worktree=False,
+            include_git=True,
+        )
+        try:
+            self.assertFalse(copy.worktree)
+            self.assertTrue((copy.path / ".git").is_dir())
+            self.assertEqual(
+                (await _run(GIT, "status", "--porcelain", cwd=copy.path)).strip(),
+                "?? .env",
+            )
+        finally:
+            await copy.discard()
 
 
 class OrphanCleanupTest(unittest.IsolatedAsyncioTestCase):

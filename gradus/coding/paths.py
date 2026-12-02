@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
+_WINDOWS_DEVICE = re.compile(
+    r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$",
+    re.IGNORECASE,
+)
 
 
 class WorkspacePathError(ValueError):
@@ -36,12 +40,23 @@ class WorkspacePath:
             raise WorkspacePathError(
                 f"path must be relative to the workspace, got {value!r}"
             )
+        if ":" in raw:
+            raise WorkspacePathError(
+                f"path must not contain Windows drive or stream separators: {value!r}"
+            )
+        if any(ord(char) < 32 for char in raw):
+            raise WorkspacePathError(f"path contains control characters: {value!r}")
 
         relative = PurePosixPath(raw)
         if any(part in {"", ".", ".."} for part in relative.parts):
             raise WorkspacePathError(
                 f"path must not contain '.', '..', or empty components: {value!r}"
             )
+        for part in relative.parts:
+            if part.endswith((" ", ".")) or _WINDOWS_DEVICE.fullmatch(part):
+                raise WorkspacePathError(
+                    f"path contains a non-portable Windows name: {value!r}"
+                )
 
         root_path = Path(root).expanduser().resolve()
         try:

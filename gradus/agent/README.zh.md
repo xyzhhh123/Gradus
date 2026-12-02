@@ -53,7 +53,7 @@ ai/       Provider、内部协议
 ## 对外契约
 
 - `ToolResult(content: str, is_error: bool = False, terminate: bool = False, details: Any = None, structured_content: Any = None, usage: Usage | None = None)`；`structured_content` 会以有上限的 `<structured_result>` 块进入模型历史，`details` 与 `usage` 仍只进事件。
-- `ToolCapability`：可选执行语义（effects、结果类型、是否修改 workspace、幂等、可重试、副作用是否被内层工具再次门禁）。缺少时按未知处理。
+- `ToolCapability`：可选执行语义（effects、结果类型、是否修改 workspace、幂等、可重试、副作用是否被内层工具再次门禁、路径参数是否遵循 workspace-relative 契约）。缺少时按未知处理。
 - 8 个运行级事件：`AgentStart`、`TurnStart`、`ToolExecutionStart`、`ToolExecutionUpdate`、`ToolExecutionEnd`、`TurnEnd`、`AgentDone`、`AgentError`
 - `AgentTool`：`spec: ToolSpec`，`execution_mode: "serial" | "parallel"`，可选 `capability: ToolCapability | None`，`async def execute(call_id, arguments, on_update=None) -> ToolResult`
 - `LoopConfig`：`system`、`tools`、`max_turns`、`max_output_tokens`、`temperature`、`reasoning`、`allow_parallel_tools`、`tool_timeout`、`hooks`、`get_steering_messages`、`get_follow_up_messages`

@@ -64,6 +64,7 @@ def plan_for(args: argparse.Namespace, tasks: list[Task]) -> dict:
         "tasks": [task.id for task in tasks],
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "sandbox": args.sandbox,
+        "config": args.config or "default",
         "note": "切片运行：model/题单/config 在开跑后不再改动",
     }
 
@@ -159,6 +160,7 @@ async def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("container", "exec", "host"), default="exec", help="container=每题一次性容器；host=宿主直跑（无边界，仅调试）")
     parser.add_argument("--max-turns", type=int, default=60, help="每题最多几次模型请求")
     parser.add_argument("--workers", type=int, default=1, help="同时跑几题（每题一个容器）")
+    parser.add_argument("--config", help="Gradus config path; default uses GRADUS_HOME/config.json")
     parser.add_argument("--self-checks", type=int, default=2, help="exec 模式：失败后再给几次修复机会")
     parser.add_argument(
         "--allow-network",
@@ -200,6 +202,7 @@ async def main(argv: list[str] | None = None) -> int:
 
     settings = cfg.load(
         overrides={"GRADUS_SANDBOX": args.sandbox},
+        config=args.config,
     )
     deadline = time.monotonic() + args.minutes * 60
 

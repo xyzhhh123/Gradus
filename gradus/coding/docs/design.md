@@ -32,7 +32,7 @@ cli
 
 配置来源与优先级：`overrides`（CLI 参数）> `env`（注入的环境变量）> `os.environ` > 配置文件。配置文件默认 `~/.gradus/config.json`（用户级，避免把 key 提交进仓库），可用 `--config` 指定；字段为 `service` / `provider` / `model` / `base_url` / `api_key` / `context_window` / `max_output_tokens`，未知字段直接报错。字符串里的 `${NAME}` 展开成同名环境变量，未设置时报错，便于文件里只写 `${ANTHROPIC_API_KEY}`。默认文件不存在视为没有配置；`--config` 指向的文件不存在则报错。
 
-文件另有两个只有文件才有的顶层键：`models` 是候选模型数组（每项字段与顶层相同、少了 `sandbox*`，可带显示名 `name`），供 Web 模型选择器使用；`active` 是上次在界面上选中的候选名，启动与重读时由 `with_active` 切回对应的 `spec`，名字对不上就保持顶层配置的模型。环境变量是一维的，装不下这张带多套凭证的表，所以候选与记忆都只从文件读。
+文件另有两个只有文件才有的顶层键：`models` 是候选模型数组（每项字段与顶层相同、少了 `sandbox*`，可带显示名 `name`），供 Web 模型选择器使用；`active` 是上次在界面上选中的候选名，启动与重读时由 `with_active` 切回对应的 `spec`，名字对不上就保持顶层配置的模型。环境变量是一维的，装不下这张带多套凭证的表，所以候选与记忆都只从文件读。`GRADUS_HOME` 可覆盖默认的 `~/.gradus` 根目录；benchmark 和记忆 A/B 用它隔离配置、信任记录、扩展及事实库。
 
 `service` 是内置服务商快捷名（表在 `gradus/ai/services.py`，与 `ai/scripts/record.py` 共用）：写 `"service": "deepseek"` 就带出 `provider` 与 `base_url`，不必手填。显式写的 `provider` / `base_url` 仍然生效——`base_url` 覆盖表里的地址，`provider` 与 `service` 的协议不一致时报错；服务商名未知时报错并列出可选值。
 
@@ -76,6 +76,7 @@ CLI 启动时先把 `<workspace>/.env` 里的键填入环境变量（`KEY=VALUE`
 | `render.py` | 把 `AgentEvent` 渲染成终端文本；不定义 hook、不做权限判断 |
 | `permissions.py` | 优先读取 ToolCapability，再按路径 / 命令前缀判断放行、拒绝还是询问；执行前识别 Shell 源码写入；工具结果截断与脱敏 |
 | `tools/files.py` | `read_file` / `write_file` / `edit` / `apply_patch` / `delete_file` |
+| `tools/gitdiff.py` | 只读 `git_diff`：status/stat/patch/check，路径过滤，排除 `.gradus`，超限走 spill |
 | `tools/search.py` | `grep`（内容）/ `glob`（路径）；跳过常见忽略目录，扫描在线程里跑 |
 | `tools/shell.py` | `bash` / `powershell`；只在解释器存在时注册，命令在 workspace 内执行；`run_in_background` 转交 `background.py` |
 | `tools/background.py` | `check_background`：只读后台任务表，列任务或读单个任务的输出尾部；从不启动或取消任务 |
@@ -95,7 +96,7 @@ CLI 启动时先把 `<workspace>/.env` 里的键填入环境变量（`KEY=VALUE`
 - `execution_mode`：只读工具可声明 `parallel`，写操作与命令保持 `serial`；
 - 工具自身超时用内部 `asyncio.timeout`，`LoopConfig.tool_timeout` 只作兜底；
 - `async execute(call_id, arguments, on_update=None) -> ToolResult`；
-- 长输出通过 `on_update` 上报进度；`structured_content` 经 agent 层确定性文本化进入模型历史，`details` / 工具自身 usage 只给 UI 与日志；
+- 长输出通过 `on_update` 上报进度；`structured_content` 经 agent 层确定性文本化进入模型历史，`details` / 工具自身 usage 只给 UI 与日志；`after_tool_call` 会递归脱敏富结果中的字符串；
 - 可选 `capability` 把只读、写、执行、委派、幂等和 workspace 修改等语义交给权限与运行时策略。
 
 工具集通过 `LoopConfig.tools` 注入，新增工具不改契约。
@@ -105,6 +106,8 @@ CLI 启动时先把 `<workspace>/.env` 里的键填入环境变量（`KEY=VALUE`
 写：`write_file` 新建或有意整文件覆盖；`edit` 用 `edits[]` 做精确替换，每个 `old_text` 必须在原文中唯一且互不重叠，不要求先调用 `read_file`；`apply_patch` 支持多文件 Add / Update / Delete，每个 hunk 必须精确匹配一次，提交前先完成全量校验，失败不会留下部分文件。
 
 搜索：`grep` 支持 `pattern` / `path` / `glob` / `ignoreCase` / `literal` / `context` / `limit`（默认 100 条），输出 `path:line: text`，单行截断到 300 字符；`glob` 支持 `pattern` / `path` / `limit`（默认 1000 条），输出相对路径。两者都跳过 `.git`、`node_modules`、虚拟环境等目录，不读 `.gitignore`，扫描走 `asyncio.to_thread`。
+
+变更检查：Git 工作区自动注册只读 `git_diff`，支持 `status`、`stat`、`patch`、`check`；它不是 Bash 包装，使用 Git 的 `--no-ext-diff --no-textconv`，路径只能是 workspace-relative，输出超限进入 spill。它只用于模型自查，不替代 SWE-bench harness 最终收集 patch。
 
 命令：`bash` 与 `powershell` 分开注册，模型按环境选；只注册 PATH 里真实存在的解释器，`powershell` 仅 Windows。`cwd` 固定为 workspace，stdout / stderr 合并，CRLF 统一成 LF；非零退出码标记 `is_error` 并附上退出码；默认超时 120s（上限 600s），输出上限 30000 字符。
 
@@ -232,7 +235,7 @@ OAuth 登录（M12 续）：
 - 缺省值是 `auto`：按 `restricted` -> `appcontainer` -> `docker` -> `local` 的顺序挑第一个可用的；一个都没有时回落 `local`，并用 `sandbox_warning` 说明原因；
 - `local`：现状，宿主用户权限；
 - `restricted`：Windows 目标后端（`restricted.py`）。每个会话生成一个合成 SID（`S-1-5-21-<4 个随机数>`），只对副本与 scratch 授 `(OI)(CI)M`；以当前进程主令牌为 base 调 `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED)`，受限 SID 清单是「合成 SID + logon SID + `Everyone`」，再用 `CreateProcessAsUserW` 起进程。**读按当前用户，写只落在圈内**；不建账户、不要管理员。传给 `CreateProcessAsUserW` 的是自身主令牌的受限版本，这种情形免 `SeAssignPrimaryTokenPrivilege`；
-- `docker`：长驻容器 + `docker exec`；workspace 读写挂到 `/workspace`，临时目录挂 `/gradus-tmp`，codemode harness 只读挂 `/opt/gradus/codemode_harness.py`。**测试中**：保留为跨平台备用，尚未在真实引擎上跑完 §5.5.1 的实机契约；断网场景用 `docker`，`restricted` 做不到；
+- `docker`：长驻容器 + `docker exec`；workspace 读写挂到 `/workspace`，临时目录挂 `/gradus-tmp`，codemode harness 只读挂 `/opt/gradus/codemode_harness.py`。Docker 使用包含完整 `.git` 的普通副本，避免容器无法跟随宿主 worktree 的 gitdir。默认 `--network none`、`--cap-drop ALL`、`no-new-privileges`、只读根文件系统，仅 `/tmp`、`/run`、`/root` 使用受限 tmpfs。**测试中**：保留为跨平台备用，尚未在真实引擎上跑完 §5.5.1 的实机契约；断网场景用 `docker`，`restricted` 做不到；
 - `appcontainer`：Windows 零安装后端（`appcontainer.py`），用系统自带的 AppContainer 建进程级边界，不需要额外安装。**已弃用**：模块与类用 `warnings.deprecated`（PEP 702）标记，保留可用、不再演进；文件本身冻结——除一次性机械搬移（共用原语抽到 `win32.py`）外不再改动，新能力只进 `restricted.py` / `win32.py`；
 - 默认 `--network none`（`sandbox_network: true` 才放行）、`--memory 2g --cpus 2 --pids-limit 512`，不继承宿主环境变量；
 - 超时直接丢弃容器，下次调用重建；会话关闭时 `docker rm -f`；
@@ -245,11 +248,13 @@ OAuth 登录（M12 续）：
 沙箱自有 workspace（`workspace.py`）：
 
 - 只在沙箱后端（`restricted` / `appcontainer` / `docker`）下建副本；`local` 直接在宿主上操作；
-- 形态优先 `git worktree`：仅当 workspace 本身是 git 仓库根时 `git worktree add --detach <临时目录> HEAD`；worktree 只有已提交内容，因此建好后会用 `git ls-files --others -z` 把**未跟踪文件（含被 `.gitignore` 忽略的 `.env`、本地脚本）**复制进去（跳过 `.venv` / `node_modules` / 构建产物等目录）。不复制的话模型在副本里根本看不到它们；
-- 兜底是整树复制，跳过 `.git` / `.gradus` / `node_modules` / `__pycache__` / `.venv` / `venv` / `.mypy_cache` / `.pytest_cache` / `.ruff_cache` / `dist` / `build` / `target`；
-- 关闭会话时自动合回宿主：worktree 模式在副本里 `git add -A` 后取 `diff --cached --binary`（路径限定到该打的文件），用 `git apply` 打到宿主；带进来的未跟踪文件不走补丁（补丁会当成新建），改动直接 `copy2`、内容没变则跳过，被删掉的在宿主上 `unlink`；复制模式按大小 + mtime（必要时比内容）找出新增 / 修改并 `copy2` 回去；
+- 形态优先 `git worktree`（非 Docker）：仅当 workspace 本身是 git 仓库根时 `git worktree add --detach <临时目录> HEAD`；worktree 只有已提交内容，因此建好后会用 `git ls-files --others -z` 把**未跟踪文件（含被 `.gitignore` 忽略的 `.env`、本地脚本）**复制进去（跳过 `.venv` / `node_modules` / 构建产物等目录）。不复制的话模型在副本里根本看不到它们；Docker 后端改用包含完整 `.git` 的普通副本，避免容器无法跟随宿主 worktree 的 gitdir；
+- 兜底是整树复制，默认跳过 `.git` / `.gradus` / `node_modules` / `__pycache__` / `.venv` / `venv` / `.mypy_cache` / `.pytest_cache` / `.ruff_cache` / `dist` / `build` / `target`；Docker 明确保留 `.git`；
+- 关闭会话时自动合回宿主：worktree 模式在副本里 `git add -A` 后取 `diff --cached --binary`（路径限定到该打的文件），用 `git apply` 打到宿主；带进来的未跟踪文件不走补丁（补丁会当成新建），改动直接 `copy2`、内容没变则跳过，被删掉的在宿主上 `unlink`；复制模式先按文件内容找出新增 / 修改，再用建副本时的内容 hash 检测宿主并发修改，冲突时拒绝整个合并并保留副本；
 - 删除也会同步：worktree 里已跟踪文件的删除由补丁完成，未跟踪文件与复制模式的删除按「建副本时存在、之后在副本里消失」判定后删宿主文件；复制模式用建副本时的文件清单做基线，会话期间宿主**新建**的文件不会被误删；
 - 合并失败不抛异常：保留副本，`Session.workspace_sync` 给出 `error` 与 `kept` 路径，CLI 以 `workspace: merge failed:` 提示；合并成功后删副本，worktree 同时 `git worktree remove` + `prune`；
+- 合并只处理普通文件；源集合和宿主目标中的 symlink 不参与 copy/merge，宿主把目标替换成 symlink 时作为冲突拒绝，避免复制时跟随到 workspace 外；
+- 请求的沙箱后端不可用时，仍建立事务副本并禁用命令工具，不让文件工具直接落到宿主；
 - 副本放在 `%TEMP%\gradus-ws-<pid>-<id>`，旁边一个 `.owner` 记录 owner pid、用户名与宿主路径；启动时按 pid 清理强杀留下的副本（worktree 先解除注册），别的用户的副本不碰，结果并进 `Session.sandbox_orphans`；
 - 副本必须直接放在 `%TEMP%` 下、不能嵌套子目录：AppContainer 进程在更深的目录里设不了工作目录，PowerShell 会退回 `C:\`，相对路径全部失效（`restricted` 不受这条限制，副本位置统一处理）；
 - 顺序：先 `sync()` 合回，再让环境撤销 ACE / 销毁容器，最后删副本；
@@ -614,7 +619,7 @@ e4）；**同一个模型给自己当裁判**，质量取决于模型这一轮�
 
 已定：`before_tool_call` 是 async hook，需要确认时直接 `await` 一个注入的确认回调即可，不阻塞事件循环。
 
-默认策略：优先读取工具自己的 `ToolCapability`。文件写工具与执行工具询问；只读工具放行；未声明能力的工具回落到原有工具名白名单。路径规则会从 `path` / `paths` / `apply_patch` 文件头中提取并统一检查敏感路径与越界。Shell 命令在执行前检测 `sed -i`、`perl -pi`、重定向、`tee`、`git apply` 与 inline Python 等源码修改形态，并把具体风险写入确认原因。`local` Codemode 不再按只读放行，而是要求外层确认；脚本内写与命令仍由同一策略逐次判断、整段脚本只确认一次。扩展工具默认落在未知能力路径，按询问处理。
+默认策略：优先读取工具自己的 `ToolCapability`。文件写工具与执行工具询问；只读工具放行；未声明能力的工具回落到原有工具名白名单。路径规则会从 `path` / `paths` / `apply_patch` 文件头中提取并统一检查敏感路径与越界；`.gradus/*` 默认禁止，只允许 `.gradus/spill/*` artifact。Shell 命令在执行前检测 `sed -i`、`perl -pi`、重定向、`tee`、`git apply`、PowerShell `Set-Content` / `Add-Content` / `Out-File` / `Clear-Content` 与 inline Python 等源码修改形态，并把具体风险写入确认原因。`local` Codemode 不再按只读放行，而是要求外层确认；脚本内写与命令仍由同一策略逐次判断、整段脚本只确认一次。扩展工具默认落在未知能力路径，按询问处理。
 
 ## 7. 会话与历史
 
@@ -667,7 +672,7 @@ e4）；**同一个模型给自己当裁判**，质量取决于模型这一轮�
 
 ### 7.2 完成门禁
 
-`CompletionGate` 观察成功的文件修改与验证命令。修改后的最新版本如果没有成功运行测试、构建、lint 或检查命令，模型第一次正常停止会被 `finish_turn` 转成 `continue`，`prepare_next_turn` 注入一次通用复盘要求：按用户需求列验证证据、运行最相关检查、明确剩余缺口。同一个修改版本最多提示一次，避免无限循环；成功验证后不再打扰。
+`CompletionGate` 观察成功的文件修改与验证命令。Shell 写源码也计为修改。验证命令按命令分段和可执行程序识别，`echo pytest`、`... || true` 等文本或失败掩码不会算验证。修改后的最新版本如果没有成功运行测试、构建、lint 或检查命令，模型第一次正常停止会被 `finish_turn` 转成 `continue`，`prepare_next_turn` 注入一次通用复盘要求：按用户需求列验证证据、运行最相关检查、明确剩余缺口。同一个修改版本最多提示一次，避免无限循环；成功验证后不再打扰。
 
 ## 8. 观测
 

@@ -94,6 +94,15 @@ class DockerEnvironmentTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--network") + 1], "none")
         self.assertIn("--memory", argv)
         self.assertIn("--pids-limit", argv)
+        self.assertEqual(argv[argv.index("--cap-drop") + 1], "ALL")
+        self.assertEqual(
+            argv[argv.index("--security-opt") + 1],
+            "no-new-privileges",
+        )
+        self.assertIn("--read-only", argv)
+        tmpfs = [argv[index + 1] for index, item in enumerate(argv) if item == "--tmpfs"]
+        self.assertTrue(any(item.startswith("/tmp:") for item in tmpfs))
+        self.assertTrue(any(item.startswith("/root:") for item in tmpfs))
         self.assertIn("--rm", argv)
         self.assertIn("gradus.sandbox=1", argv)
         self.assertIn(f"gradus.owner={os.getpid()}", argv)
@@ -189,9 +198,12 @@ class SessionSandboxTest(unittest.IsolatedAsyncioTestCase):
         async def unavailable(_docker: str = "docker") -> str:
             return "daemon is not running"
 
+        root = _temp_workspace()
         with patch.object(session, "docker_problem", unavailable):
             one = await session.Session.connect(
-                _settings(sandbox="docker"), system="custom"
+                _settings(sandbox="docker"),
+                system="custom",
+                workspace=root,
             )
         try:
             names = {tool.spec.name for tool in one.tools}
@@ -200,8 +212,10 @@ class SessionSandboxTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("powershell", names)
             self.assertNotIn("codemode", names)
             self.assertIn("docker unavailable", one.sandbox_warning or "")
+            self.assertIsNotNone(one.sandbox_workspace)
         finally:
             await one.aclose()
+            shutil.rmtree(root, ignore_errors=True)
 
     async def test_available_docker_keeps_command_tools(self):
         async def available(_docker: str = "docker") -> str | None:
@@ -398,9 +412,12 @@ class SessionAutoBackendTest(unittest.IsolatedAsyncioTestCase):
 
 class SessionAppContainerTest(unittest.IsolatedAsyncioTestCase):
     async def test_unavailable_appcontainer_disables_command_tools(self):
+        root = _temp_workspace()
         with patch.object(session.appcontainer, "problem", return_value="not windows"):
             one = await session.Session.connect(
-                _settings(sandbox="appcontainer"), system="custom"
+                _settings(sandbox="appcontainer"),
+                system="custom",
+                workspace=root,
             )
         try:
             names = {tool.spec.name for tool in one.tools}
@@ -409,8 +426,10 @@ class SessionAppContainerTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("powershell", names)
             self.assertNotIn("codemode", names)
             self.assertIn("appcontainer unavailable", one.sandbox_warning or "")
+            self.assertIsNotNone(one.sandbox_workspace)
         finally:
             await one.aclose()
+            shutil.rmtree(root, ignore_errors=True)
 
     async def test_available_appcontainer_registers_powershell_only(self):
         async def no_orphans(_keep=None) -> tuple[str, ...]:

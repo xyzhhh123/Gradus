@@ -911,8 +911,16 @@ async def _execute_tool(
                     if override.terminate is not None
                     else result.terminate
                 ),
-                details=result.details,
-                structured_content=result.structured_content,
+                details=(
+                    override.details
+                    if override.details is not None
+                    else result.details
+                ),
+                structured_content=(
+                    override.structured_content
+                    if override.structured_content is not None
+                    else result.structured_content
+                ),
                 usage=result.usage,
             )
 

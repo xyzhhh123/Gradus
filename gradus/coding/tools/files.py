@@ -36,18 +36,24 @@ MAX_LINES = 2000
 MAX_BYTES = 50 * 1024
 MAX_ENTRIES = 500
 
-READ_CAPABILITY = ToolCapability(effects=("read",), result_kind="evidence")
+READ_CAPABILITY = ToolCapability(
+    effects=("read",),
+    result_kind="evidence",
+    workspace_paths=True,
+)
 WRITE_CAPABILITY = ToolCapability(
     effects=("write",),
     result_kind="output",
     mutates_workspace=True,
     idempotent=False,
+    workspace_paths=True,
 )
 DELETE_CAPABILITY = ToolCapability(
     effects=("write",),
     result_kind="output",
     mutates_workspace=True,
     idempotent=False,
+    workspace_paths=True,
 )
 
 READ_SPEC = ToolSpec(

@@ -129,6 +129,66 @@ class ExecEnvironment:
         self._procs.clear()
         await asyncio.sleep(0)
 
+    async def preflight(self) -> str | None:
+        """Verify the attach target before exposing tools to the agent."""
+        code, stdout, stderr = await self._run(
+            [
+                "inspect",
+                "-f",
+                "{{.State.Running}}",
+                self._container,
+            ]
+        )
+        if code != 0:
+            return (
+                f"cannot inspect container {self._container}: "
+                f"{(stderr or stdout).strip()}"
+            )
+        if stdout.strip().lower() != "true":
+            return f"container {self._container} is not running"
+
+        code, stdout, stderr = await self._run(
+            [
+                "exec",
+                self._container,
+                "test",
+                "-d",
+                self._container_root,
+            ]
+        )
+        if code != 0:
+            return (
+                f"container workspace {self._container_root} is unavailable: "
+                f"{(stderr or stdout).strip()}"
+            )
+        return None
+
+    async def _run(self, argv: Sequence[str]) -> tuple[int, str, str]:
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *self._docker,
+                *argv,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as exc:
+            return 1, "", f"{type(exc).__name__}: {exc}"
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(),
+                timeout=10,
+            )
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return 1, "", "docker command timed out"
+        return (
+            process.returncode or 0,
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
+        )
+
     async def aclose(self) -> None:
         await self.recycle()
         if self._scratch is not None:

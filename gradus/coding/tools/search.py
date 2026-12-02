@@ -28,7 +28,11 @@ GREP_LIMIT = 100
 GLOB_LIMIT = 1000
 MAX_BYTES = 50 * 1024
 MAX_LINE = 300
-READ_CAPABILITY = ToolCapability(effects=("search",), result_kind="evidence")
+READ_CAPABILITY = ToolCapability(
+    effects=("search",),
+    result_kind="evidence",
+    workspace_paths=True,
+)
 
 IGNORED_DIRS = frozenset(
     {

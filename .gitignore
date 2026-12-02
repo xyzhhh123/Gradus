@@ -35,6 +35,7 @@ jobs/
 
 # Agent 工作用的临时规划目录
 .planning/
+.tmp/
 
 # Terminal-Bench：题目定义（507 MB）与便携 bundle（523 MB）
 bench/.cache/

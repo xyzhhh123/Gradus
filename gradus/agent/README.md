@@ -53,7 +53,7 @@ It does not:
 ## Contracts
 
 - `ToolResult(content: str, is_error: bool = False, terminate: bool = False, details: Any = None, structured_content: Any = None, usage: Usage | None = None)`; `structured_content` is model-visible as a capped `<structured_result>` block, while `details` and `usage` remain event-only.
-- `ToolCapability`: optional execution metadata (`effects`, result kind, workspace mutation, idempotency, retryability, contained effects). Missing metadata is treated as unknown.
+- `ToolCapability`: optional execution metadata (`effects`, result kind, workspace mutation, idempotency, retryability, contained effects, workspace-path semantics). Missing metadata is treated as unknown.
 - Eight run-level events: `AgentStart`, `TurnStart`, `ToolExecutionStart`, `ToolExecutionUpdate`, `ToolExecutionEnd`, `TurnEnd`, `AgentDone`, `AgentError`
 - `AgentTool`: `spec: ToolSpec`, `execution_mode: "serial" | "parallel"`, optional `capability: ToolCapability | None`, `async def execute(call_id, arguments, on_update=None) -> ToolResult`
 - `LoopConfig`: `system`, `tools`, `max_turns`, `max_output_tokens`, `temperature`, `reasoning`, `allow_parallel_tools`, `tool_timeout`, `hooks`, `get_steering_messages`, `get_follow_up_messages`

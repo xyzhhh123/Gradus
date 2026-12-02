@@ -34,6 +34,14 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.policy.decide(name, {"path": "a.txt"}).action, "allow")
 
+    def test_read_only_tools_allow_the_workspace_root(self):
+        for name, arguments in (
+            ("grep", {"path": "."}),
+            ("git_diff", {"paths": ["."]}),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.policy.decide(name, arguments).action, "allow")
+
     def test_writes_ask(self):
         for name in ("write_file", "delete_file"):
             with self.subTest(name=name):
@@ -64,6 +72,19 @@ class PolicyTest(unittest.TestCase):
                 self.assertEqual(
                     self.policy.decide("read_file", {"path": path}).action, "deny"
                 )
+
+    def test_gradus_state_is_denied_but_spill_is_allowed(self):
+        denied = self.policy.decide(
+            "read_file",
+            {"path": ".gradus/sessions/session.jsonl"},
+        )
+        spill = self.policy.decide(
+            "read_file",
+            {"path": ".gradus/spill/result.txt"},
+        )
+
+        self.assertEqual(denied.action, "deny")
+        self.assertEqual(spill.action, "allow")
 
     def test_dangerous_commands_are_denied(self):
         for command in ("rm -rf /", "sudo ls", "git push --force origin main"):
@@ -99,6 +120,14 @@ class PolicyTest(unittest.TestCase):
             ("<patch>",),
         )
 
+    def test_shell_detection_covers_powershell_writers(self):
+        self.assertEqual(
+            detect_shell_source_writes(
+                "Set-Content -LiteralPath src/app.py -Value 'new'"
+            ),
+            ("src/app.py",),
+        )
+
     def test_shell_detection_ignores_dev_null_and_non_source(self):
         self.assertEqual(detect_shell_source_writes("echo x >/dev/null"), ())
         self.assertEqual(detect_shell_source_writes("echo x > result.txt"), ())
@@ -113,6 +142,14 @@ class PolicyTest(unittest.TestCase):
 
     def test_unknown_tool_asks(self):
         self.assertEqual(self.policy.decide("mcp_weather", {}).action, "ask")
+
+    def test_unknown_mcp_path_is_not_treated_as_local_workspace_path(self):
+        decision = self.policy.decide(
+            "mcp_filesystem_read",
+            {"path": "/remote/repo/file.py"},
+        )
+
+        self.assertEqual(decision.action, "ask")
 
     def test_unisolated_codemode_requires_outer_confirmation(self):
         codemode = create_codemode_tool(
@@ -227,6 +264,28 @@ class SanitizeTest(unittest.IsolatedAsyncioTestCase):
         result = await hook(self._context(ToolResult("sk-abcdefghijklmnop1234")))
 
         self.assertEqual(result.content, "sk-***")
+
+    async def test_after_hook_sanitizes_rich_fields(self):
+        hook = make_after_tool_call()
+
+        result = await hook(
+            self._context(
+                ToolResult(
+                    "ok",
+                    details={"token": "Bearer abc.def-123"},
+                    structured_content={
+                        "api_key": "sk-abcdefghijklmnop1234",
+                        "sk-abcdefghijklmnop1234": "key",
+                        "items": ["sk-abcdefghijklmnop1234"],
+                    },
+                )
+            )
+        )
+
+        self.assertEqual(result.structured_content["api_key"], "sk-***")
+        self.assertIn("sk-***", result.structured_content)
+        self.assertEqual(result.structured_content["items"], ["sk-***"])
+        self.assertEqual(result.details["token"], "Bearer ***")
 
     async def test_after_hook_nudges_shell_source_writes(self):
         hook = make_after_tool_call()

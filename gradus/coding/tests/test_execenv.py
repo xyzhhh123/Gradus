@@ -17,6 +17,9 @@ import json, sys, time
 record = {"argv": sys.argv[1:]}
 with open(sys.argv[0] + ".json", "w", encoding="utf-8") as handle:
     json.dump(record, handle)
+if sys.argv[1:2] == ["inspect"]:
+    print("true")
+    raise SystemExit(0)
 print("fake-ok")
 if "sleep" in sys.argv:
     time.sleep(5)
@@ -104,6 +107,23 @@ class ExecEnvironmentTest(unittest.IsolatedAsyncioTestCase):
     def test_requires_container_name(self):
         with self.assertRaises(SandboxError):
             ExecEnvironment("", workspace=self.root)
+
+    async def test_preflight_checks_container_and_workspace(self):
+        env = self.make()
+
+        self.assertIsNone(await env.preflight())
+
+    async def test_preflight_reports_missing_container(self):
+        env = ExecEnvironment(
+            "missing",
+            workspace=self.root,
+            docker=(sys.executable, str(self.root / "missing-docker.py")),
+        )
+
+        problem = await env.preflight()
+
+        self.assertIsNotNone(problem)
+        self.assertIn("cannot inspect container", problem)
 
 
 class ExecConfigTest(unittest.TestCase):

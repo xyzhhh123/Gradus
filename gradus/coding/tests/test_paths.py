@@ -48,6 +48,17 @@ class WorkspacePathTest(unittest.TestCase):
                 with self.assertRaises(WorkspacePathError):
                     workspace_path(self.root, value)
 
+    def test_rejects_windows_ads_devices_and_trailing_dots(self):
+        for value in (
+            "src/a.py:secret",
+            "NUL",
+            "CON.txt",
+            "src/trailing.",
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(WorkspacePathError):
+                    workspace_path(self.root, value)
+
     def test_symlink_escape_is_rejected(self):
         outside = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, outside, ignore_errors=True)

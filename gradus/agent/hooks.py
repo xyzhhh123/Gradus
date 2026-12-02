@@ -181,6 +181,10 @@ class AfterToolCallResult:
     content: str | None = None
     is_error: bool | None = None
     terminate: bool | None = None
+    #: Optional sanitized replacements for rich fields. None preserves the
+    #: original value.
+    structured_content: Any = None
+    details: Any = None
 
 
 # =============================================================================

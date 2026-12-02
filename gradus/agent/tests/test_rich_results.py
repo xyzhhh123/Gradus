@@ -113,6 +113,41 @@ class RichResultsTest(unittest.IsolatedAsyncioTestCase):
             Usage(input_tokens=10, output_tokens=2),
         )
 
+    async def test_after_tool_call_can_replace_rich_fields(self):
+        async def after_tool_call(context: Any) -> AfterToolCallResult:
+            return AfterToolCallResult(
+                structured_content={"status": "redacted"},
+                details={"path": "<redacted>"},
+            )
+
+        tool = FakeTool(
+            "edit",
+            result="edited a.py",
+            details={"path": "secret.py"},
+            structured_content={"status": "secret"},
+        )
+        provider = make_provider(
+            tool_script([("c1", "edit", {})]),
+            text_script("done"),
+        )
+
+        events = [
+            event
+            async for event in run_loop(
+                provider,
+                [UserMessage("hi")],
+                LoopConfig(
+                    system="",
+                    tools=[tool],
+                    hooks=AgentHooks(after_tool_call=after_tool_call),
+                ),
+            )
+        ]
+
+        end = next(e for e in events if isinstance(e, ToolExecutionEnd))
+        self.assertEqual(end.result.structured_content, {"status": "redacted"})
+        self.assertEqual(end.result.details, {"path": "<redacted>"})
+
     def test_structured_content_is_rendered_deterministically(self):
         result = ToolResult(
             "",
