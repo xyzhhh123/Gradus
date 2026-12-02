@@ -1409,12 +1409,15 @@ button:disabled {
 /* ---------- 确认框 ---------- */
 
 .approval {
+  position: relative;
+  z-index: 70;
   width: min(var(--content-width), calc(100% - var(--content-pad) * 2));
   margin: 0 auto 10px;
   padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
   border-radius: 14px;
   background: var(--warn-bg);
+  box-shadow: var(--shadow-strong);
 }
 
 .approval-question {

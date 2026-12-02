@@ -105,7 +105,25 @@ function createMemory(connection: ConnectionApi): MemoryApi {
     } else if (frame.type === 'memory/created') {
       set({ creating: false, error: null, pending: false })
     } else if (frame.type === 'memory/archived') {
-      set({ detail: null, error: null, pending: false })
+      const archived = frame.payload as { id?: string; name?: string }
+      const archivedId = archived.id || archived.name
+      set({
+        data: state.data && archivedId
+          ? {
+              ...state.data,
+              facts: state.data.facts.filter(fact => fact.id !== archivedId),
+            }
+          : state.data,
+        search: state.search && archivedId
+          ? {
+              ...state.search,
+              hits: state.search.hits.filter(hit => hit.id !== archivedId),
+            }
+          : state.search,
+        detail: null,
+        error: null,
+        pending: false,
+      })
     } else if (
       frame.type === 'memory/verified' ||
       frame.type === 'memory/priority'
