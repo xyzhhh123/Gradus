@@ -131,6 +131,19 @@ uv run pytest -q
 
 サンドボックスのセッションはワークスペースを直接編集しません。プライベートなコピー（ワークスペースが git リポジトリなら `git worktree`、そうでなければフィルタ済みのツリーコピー）を受け取り、ファイルツールもコマンドもそのコピー上で動作します。終了時に、追加・変更されたファイルは書き戻され、削除は適用されます。マージに失敗した場合はコピーを保持してパスを表示します。強制終了されたプロセスが残したコピーは、次回起動時に削除されます。
 
+### 🔁 セッション Workspace ライフサイクル
+
+```mermaid
+flowchart LR
+    W["Host workspace"] -->|create session| C["Private worktree<br/>or filtered copy"]
+    C --> T["File tools + sandbox commands"]
+    T --> R{"Close or stop"}
+    R -->|normal close| M["Merge additions and edits<br/>apply deletions"]
+    M --> W
+    R -->|crash or cancel| K["Keep or clean stale copy"]
+    K --> W
+```
+
 率直に書いておくべき境界が 3 つあります：
 
 - ⚠️ **`restricted` はネットワークを遮断しません。** 書き込みの境界は本物ですが、ネットワークはそうではありません。コマンドを必ずオフラインにしたい場合は `docker` を使ってください。
@@ -139,14 +152,37 @@ uv run pytest -q
 
 ## 🧱 アーキテクチャ
 
-```
-gradus/host      web layer      ホストプロセス、wire プロトコル、クロック
-gradus/coding    product layer  設定、セッション、ツール、権限、サンドボックス、MCP、CLI
-gradus/agent     control layer  ループ、フック、並列ツール、Agent ファサード
-gradus/ai        protocol layer プロバイダー、ストリーミングイベント、トランスポート
+```mermaid
+flowchart TB
+    Host["gradus/host<br/>Web · CLI · Wire"] --> Coding["gradus/coding<br/>Session · Tools · Permissions"]
+    Coding --> Agent["gradus/agent<br/>Loop · Hooks · Queues"]
+    Agent --> AI["gradus/ai<br/>Providers · Stream events · Transport"]
 ```
 
 依存は下向きのみです。`ai` は `agent` も `coding` も import せず、`agent` は `coding` を import せず、`coding` は `host` を import しません。
+
+### 🔄 1 ターンの実行
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Host
+    participant C as Coding session
+    participant A as Agent loop
+    participant P as Provider
+    participant T as Tool + sandbox
+    H->>C: user prompt
+    C->>A: messages + tools
+    A->>P: stream request
+    P-->>A: 12 stream events
+    A-->>C: assistant deltas + run events
+    A->>T: tool call
+    T-->>A: result or approval
+    A->>P: continue turn
+    P-->>A: final answer
+    A-->>C: done + new messages
+    C-->>H: streamed response
+```
 
 ### 📐 設計原則
 

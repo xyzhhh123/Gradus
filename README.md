@@ -131,6 +131,19 @@ uv run pytest -q
 
 沙箱会话从不直接改你的 workspace。它拿到一份私有副本 —— 是 git 仓库就用 `git worktree`，否则用过滤后的目录树 —— 文件工具与命令都作用在副本上。关闭时，新增与修改的文件写回，删除被执行；合并失败则保留副本并打印其路径。被强杀进程留下的副本，会在下次启动时清理。
 
+### 🔁 会话 Workspace 生命周期
+
+```mermaid
+flowchart LR
+    W["Host workspace"] -->|create session| C["Private worktree<br/>or filtered copy"]
+    C --> T["File tools + sandbox commands"]
+    T --> R{"Close or stop"}
+    R -->|normal close| M["Merge additions and edits<br/>apply deletions"]
+    M --> W
+    R -->|crash or cancel| K["Keep or clean stale copy"]
+    K --> W
+```
+
 有三条边界值得直说：
 
 - ⚠️ **`restricted` 不拦网络。** 写边界是真的，网络边界不是。命令必须离线时用 `docker`。
@@ -139,14 +152,37 @@ uv run pytest -q
 
 ## 🧱 架构
 
-```
-gradus/host      Web 层        host 进程、wire 协议、时钟
-gradus/coding    产品层        配置、会话、工具、权限、沙箱、MCP、CLI
-gradus/agent     控制层        循环、hook、并行工具、Agent 门面
-gradus/ai        协议层        Provider、流式事件、传输
+```mermaid
+flowchart TB
+    Host["gradus/host<br/>Web · CLI · Wire"] --> Coding["gradus/coding<br/>Session · Tools · Permissions"]
+    Coding --> Agent["gradus/agent<br/>Loop · Hooks · Queues"]
+    Agent --> AI["gradus/ai<br/>Providers · Stream events · Transport"]
 ```
 
 依赖只能向下。`ai` 不 import `agent` / `coding`；`agent` 不 import `coding`；`coding` 不 import `host`。
+
+### 🔄 单回合运行
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Host
+    participant C as Coding session
+    participant A as Agent loop
+    participant P as Provider
+    participant T as Tool + sandbox
+    H->>C: user prompt
+    C->>A: messages + tools
+    A->>P: stream request
+    P-->>A: 12 stream events
+    A-->>C: assistant deltas + run events
+    A->>T: tool call
+    T-->>A: result or approval
+    A->>P: continue turn
+    P-->>A: final answer
+    A-->>C: done + new messages
+    C-->>H: streamed response
+```
 
 ### 📐 设计原则
 

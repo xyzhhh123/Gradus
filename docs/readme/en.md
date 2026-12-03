@@ -131,6 +131,19 @@ uv run pytest -q
 
 A sandbox session never edits your workspace directly. It gets a private copy — `git worktree` when the workspace is a git repository, a filtered tree copy otherwise — and the file tools and commands both operate on that copy. On close, added and modified files are written back, deletions are applied, and a failed merge keeps the copy and prints its path. Copies left behind by a killed process are removed on the next start.
 
+### 🔁 Session workspace lifecycle
+
+```mermaid
+flowchart LR
+    W["Host workspace"] -->|create session| C["Private worktree<br/>or filtered copy"]
+    C --> T["File tools + sandbox commands"]
+    T --> R{"Close or stop"}
+    R -->|normal close| M["Merge additions and edits<br/>apply deletions"]
+    M --> W
+    R -->|crash or cancel| K["Keep or clean stale copy"]
+    K --> W
+```
+
 Three boundaries worth stating plainly:
 
 - ⚠️ **`restricted` does not block the network.** The write boundary is real; the network is not. Use `docker` when a command must be offline.
@@ -139,14 +152,37 @@ Three boundaries worth stating plainly:
 
 ## 🧱 Architecture
 
-```
-gradus/host      web layer       host process, wire protocol, clock
-gradus/coding    product layer   config, sessions, tools, permissions, sandbox, MCP, CLI
-gradus/agent     control layer   loop, hooks, parallel tools, Agent facade
-gradus/ai        protocol layer  providers, streaming events, transport
+```mermaid
+flowchart TB
+    Host["gradus/host<br/>Web · CLI · Wire"] --> Coding["gradus/coding<br/>Session · Tools · Permissions"]
+    Coding --> Agent["gradus/agent<br/>Loop · Hooks · Queues"]
+    Agent --> AI["gradus/ai<br/>Providers · Stream events · Transport"]
 ```
 
 Dependencies only point down. `ai` imports neither `agent` nor `coding`; `agent` never imports `coding`; `coding` never imports `host`.
+
+### 🔄 One-turn runtime
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Host
+    participant C as Coding session
+    participant A as Agent loop
+    participant P as Provider
+    participant T as Tool + sandbox
+    H->>C: user prompt
+    C->>A: messages + tools
+    A->>P: stream request
+    P-->>A: 12 stream events
+    A-->>C: assistant deltas + run events
+    A->>T: tool call
+    T-->>A: result or approval
+    A->>P: continue turn
+    P-->>A: final answer
+    A-->>C: done + new messages
+    C-->>H: streamed response
+```
 
 ### 📐 Design principles
 

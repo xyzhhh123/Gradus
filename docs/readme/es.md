@@ -131,6 +131,19 @@ uv run pytest -q
 
 Una sesión en sandbox nunca edita tu workspace directamente. Recibe una copia privada — `git worktree` si el workspace es un repositorio git, una copia de árbol filtrada si no — y tanto las herramientas de archivo como los comandos operan sobre esa copia. Al cerrar, los archivos añadidos y modificados se escriben de vuelta, las eliminaciones se aplican, y una fusión fallida conserva la copia e imprime su ruta. Las copias que deja un proceso terminado a la fuerza se limpian en el siguiente arranque.
 
+### 🔁 Ciclo de vida del workspace
+
+```mermaid
+flowchart LR
+    W["Host workspace"] -->|create session| C["Private worktree<br/>or filtered copy"]
+    C --> T["File tools + sandbox commands"]
+    T --> R{"Close or stop"}
+    R -->|normal close| M["Merge additions and edits<br/>apply deletions"]
+    M --> W
+    R -->|crash or cancel| K["Keep or clean stale copy"]
+    K --> W
+```
+
 Tres límites que conviene decir sin rodeos:
 
 - ⚠️ **`restricted` no bloquea la red.** El límite de escritura es real; el de red no. Usa `docker` cuando un comando deba estar sin conexión.
@@ -139,14 +152,37 @@ Tres límites que conviene decir sin rodeos:
 
 ## 🧱 Arquitectura
 
-```
-gradus/host      web layer      proceso host, protocolo wire, reloj
-gradus/coding    product layer  configuración, sesiones, herramientas, permisos, sandbox, MCP, CLI
-gradus/agent     control layer  bucle, hooks, herramientas en paralelo, fachada Agent
-gradus/ai        protocol layer proveedores, eventos de streaming, transporte
+```mermaid
+flowchart TB
+    Host["gradus/host<br/>Web · CLI · Wire"] --> Coding["gradus/coding<br/>Session · Tools · Permissions"]
+    Coding --> Agent["gradus/agent<br/>Loop · Hooks · Queues"]
+    Agent --> AI["gradus/ai<br/>Providers · Stream events · Transport"]
 ```
 
 Las dependencias solo apuntan hacia abajo. `ai` no importa ni `agent` ni `coding`; `agent` nunca importa `coding`; `coding` nunca importa `host`.
+
+### 🔄 Ejecución de un turno
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Host
+    participant C as Coding session
+    participant A as Agent loop
+    participant P as Provider
+    participant T as Tool + sandbox
+    H->>C: user prompt
+    C->>A: messages + tools
+    A->>P: stream request
+    P-->>A: 12 stream events
+    A-->>C: assistant deltas + run events
+    A->>T: tool call
+    T-->>A: result or approval
+    A->>P: continue turn
+    P-->>A: final answer
+    A-->>C: done + new messages
+    C-->>H: streamed response
+```
 
 ### 📐 Principios de diseño
 

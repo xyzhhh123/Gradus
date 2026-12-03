@@ -131,6 +131,19 @@ uv run pytest -q
 
 샌드박스 세션은 워크스페이스를 직접 편집하지 않습니다. 사설 복사본을 받고(워크스페이스가 git 저장소면 `git worktree`, 아니면 필터링된 트리 복사본), 파일 도구와 명령이 모두 그 복사본 위에서 동작합니다. 종료할 때 추가·수정된 파일은 되쓰고 삭제는 적용되며, 병합에 실패하면 복사본을 보존하고 그 경로를 출력합니다. 강제 종료된 프로세스가 남긴 복사본은 다음 시작 시 정리됩니다.
 
+### 🔁 세션 Workspace 라이프사이클
+
+```mermaid
+flowchart LR
+    W["Host workspace"] -->|create session| C["Private worktree<br/>or filtered copy"]
+    C --> T["File tools + sandbox commands"]
+    T --> R{"Close or stop"}
+    R -->|normal close| M["Merge additions and edits<br/>apply deletions"]
+    M --> W
+    R -->|crash or cancel| K["Keep or clean stale copy"]
+    K --> W
+```
+
 솔직히 적어 둘 경계가 세 가지 있습니다:
 
 - ⚠️ **`restricted`는 네트워크를 막지 않습니다.** 쓰기 경계는 진짜지만 네트워크는 그렇지 않습니다. 명령이 반드시 오프라인이어야 한다면 `docker`를 쓰세요.
@@ -139,14 +152,37 @@ uv run pytest -q
 
 ## 🧱 아키텍처
 
-```
-gradus/host      web layer      호스트 프로세스, wire 프로토콜, 시계
-gradus/coding    product layer  설정, 세션, 도구, 권한, 샌드박스, MCP, CLI
-gradus/agent     control layer  루프, 훅, 병렬 도구, Agent 파사드
-gradus/ai        protocol layer 제공자, 스트리밍 이벤트, 전송
+```mermaid
+flowchart TB
+    Host["gradus/host<br/>Web · CLI · Wire"] --> Coding["gradus/coding<br/>Session · Tools · Permissions"]
+    Coding --> Agent["gradus/agent<br/>Loop · Hooks · Queues"]
+    Agent --> AI["gradus/ai<br/>Providers · Stream events · Transport"]
 ```
 
 의존성은 아래로만 향합니다. `ai`는 `agent`도 `coding`도 import하지 않고, `agent`는 `coding`을 import하지 않으며, `coding`은 `host`를 import하지 않습니다.
+
+### 🔄 한 턴 실행
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant H as Host
+    participant C as Coding session
+    participant A as Agent loop
+    participant P as Provider
+    participant T as Tool + sandbox
+    H->>C: user prompt
+    C->>A: messages + tools
+    A->>P: stream request
+    P-->>A: 12 stream events
+    A-->>C: assistant deltas + run events
+    A->>T: tool call
+    T-->>A: result or approval
+    A->>P: continue turn
+    P-->>A: final answer
+    A-->>C: done + new messages
+    C-->>H: streamed response
+```
 
 ### 📐 설계 원칙
 
