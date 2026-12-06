@@ -24,10 +24,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from collections.abc import Iterable
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..agent.base import AgentTool
@@ -39,8 +40,13 @@ EXTENSIONS_RELPATH = Path(".gradus") / "extensions"
 DESCRIPTION_LIMIT = 1024
 #: 技能清单里每行描述的字符上限：名字必须完整，描述可以短。
 INDEX_DESCRIPTION_LIMIT = 200
+#: 整个技能索引的字符预算，包含标题与省略提示。
+SKILL_INDEX_CHAR_BUDGET = 6_000
+#: 超预算后的第二轮压缩描述长度。
+INDEX_COMPACT_DESCRIPTION_LIMIT = 80
 #: `use_skill` 单次返回的正文上限；超出用 `offset` 续读。
 BODY_LIMIT = 8_000
+RESOURCE_LIMIT = 16_000
 
 COMMANDS_DIR = "commands"
 SKILLS_DIR = "skills"
@@ -74,6 +80,8 @@ class Skill:
     path: Path
     #: 为 False 时：不进模型索引，`use_skill` 拒绝对它调用；`/skill:` 仍可用。
     model_invocable: bool = True
+    #: Session 加载时的不可变正文；路径只用于重载和资源定位。
+    _body: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def short_description(self) -> str:
@@ -82,22 +90,91 @@ class Skill:
             return self.description
         return self.description[:INDEX_DESCRIPTION_LIMIT] + "…"
 
-    def body(self) -> str:
-        """读正文并去掉 frontmatter。"""
-        text = self.path.read_text(encoding="utf-8")
-        body = _split_frontmatter(text)[1].strip()
-        # Imported Claude/Codex skills use this placeholder for bundled assets.
-        # Gradus has no plugin-root environment variable, so expand it only after
-        # the skill has been explicitly loaded.
-        root = self.path.parent.resolve().as_posix()
-        return body.replace("${CLAUDE_PLUGIN_ROOT}", root).replace(
-            "${CLAUDE_SKILL_DIR}", root
+    def body(self, arguments: str | None = None) -> str:
+        """Read the pinned body and optionally apply slash-command arguments."""
+        if self._body is None:
+            text = self.path.read_text(encoding="utf-8")
+            body = _split_frontmatter(text)[1].strip()
+        else:
+            body = self._body
+        # Keep bundled-resource references portable and route them through
+        # use_skill_resource instead of leaking host absolute paths.
+        resource_root = f"skill://{self.name}"
+        expanded = body.replace("${CLAUDE_PLUGIN_ROOT}", resource_root).replace(
+            "${CLAUDE_SKILL_DIR}", resource_root
         )
+        if arguments is None:
+            return expanded
+        if "$ARGUMENTS" in expanded:
+            return expanded.replace("$ARGUMENTS", arguments)
+        return f"{expanded}\n\n{arguments}" if arguments else expanded
 
-    def read(self, offset: int = 0) -> tuple[str, int]:
+    def read(
+        self,
+        offset: int = 0,
+        arguments: str | None = None,
+    ) -> tuple[str, int]:
         """读正文的一段，返回 `(片段, 总长度)`；`offset` 用于续读。"""
-        text = self.body()
+        text = self.body(arguments)
         return text[offset : offset + BODY_LIMIT], len(text)
+
+    def read_resource(self, path: str, offset: int = 0) -> tuple[str, int]:
+        """Read a UTF-8 resource inside this skill directory."""
+        root = self.path.parent.resolve()
+        relative = str(path).strip()
+        if not relative or "\\" in relative:
+            raise ExtensionError("resource path must be a non-empty POSIX path")
+        posix = PurePosixPath(relative)
+        if posix.is_absolute() or ".." in posix.parts:
+            raise ExtensionError("resource path must stay inside the skill directory")
+        candidate = (root / Path(*posix.parts)).resolve()
+        try:
+            candidate.relative_to(root)
+        except ValueError as exc:
+            raise ExtensionError("resource path escapes the skill directory") from exc
+        if candidate == self.path.resolve() or not candidate.is_file():
+            raise ExtensionError("resource not found")
+        try:
+            text = candidate.read_text(encoding="utf-8")
+        except UnicodeError as exc:
+            raise ExtensionError("resource is not UTF-8 text") from exc
+        return text[offset : offset + RESOURCE_LIMIT], len(text)
+
+
+def render_skill_chunk(
+    skill: Skill,
+    offset: int = 0,
+    arguments: str | None = None,
+) -> str:
+    """Render one body chunk with a continuation hint shared by all entry points."""
+    chunk, total = skill.read(offset, arguments)
+    header = f'<skill name="{skill.name}">'
+    footer = "</skill>"
+    end = offset + len(chunk)
+    if end < total:
+        extra = ""
+        if arguments is not None:
+            extra = f", arguments={json.dumps(arguments, ensure_ascii=False)}"
+        footer = (
+            f"</skill>\n[skill {skill.name}: {end}/{total} chars; "
+            f'continue with use_skill(name="{skill.name}", offset={end}{extra})]'
+        )
+    return f"{header}\n{chunk}\n{footer}"
+
+
+def render_skill_resource(skill: Skill, path: str, offset: int = 0) -> str:
+    """Render one controlled resource chunk."""
+    chunk, total = skill.read_resource(path, offset)
+    header = f'<skill_resource name="{skill.name}" path="{path}">'
+    footer = "</skill_resource>"
+    end = offset + len(chunk)
+    if end < total:
+        footer = (
+            f"</skill_resource>\n[skill resource {skill.name}/{path}: "
+            f"{end}/{total} chars; continue with "
+            f'use_skill_resource(name="{skill.name}", path="{path}", offset={end})]'
+        )
+    return f"{header}\n{chunk}\n{footer}"
 
 
 @dataclass(frozen=True)
@@ -128,7 +205,7 @@ class Extensions:
             skill = self.skill(name[len("skill:") :])
             if skill is None:
                 raise UnknownCommand(f"unknown skill: /{name}")
-            body = skill.body()
+            return render_skill_chunk(skill, 0, args)
         else:
             command = self.command(name)
             if command is None:
@@ -228,9 +305,34 @@ def skills_section(skills: Iterable[Skill]) -> str:
     if not items:
         return ""
 
-    lines = ["Skills (call use_skill to read one):"]
-    lines.extend(f"- {skill.name}: {skill.short_description}" for skill in items)
-    return "\n".join(lines)
+    header = "Skills (call use_skill to read one):"
+
+    def line(skill: Skill, limit: int) -> str:
+        description = skill.description
+        if len(description) > limit:
+            description = description[:limit] + "…"
+        return f"- {skill.name}: {description}" if description else f"- {skill.name}"
+
+    for limit in (INDEX_DESCRIPTION_LIMIT, INDEX_COMPACT_DESCRIPTION_LIMIT):
+        lines = [header, *(line(skill, limit) for skill in items)]
+        text = "\n".join(lines)
+        if len(text) <= SKILL_INDEX_CHAR_BUDGET:
+            return text
+
+    # Still too large: keep a prefix and reserve room for the omitted-count line.
+    for count in range(len(items) - 1, -1, -1):
+        omitted = len(items) - count
+        lines = [
+            header,
+            *(line(skill, INDEX_COMPACT_DESCRIPTION_LIMIT) for skill in items[:count]),
+            f"- 还有 {omitted} 个技能未展示；如知道名称可直接 use_skill(name=...) "
+            "或 /skill:name。",
+        ]
+        text = "\n".join(lines)
+        if len(text) <= SKILL_INDEX_CHAR_BUDGET:
+            return text
+
+    return header
 
 
 def _load_tools(folder: Path, tools: dict[str, AgentTool], warnings: list[str]) -> None:
@@ -315,7 +417,8 @@ def _load_skills(folder: Path, skills: dict[str, Skill], warnings: list[str]) ->
         if not child.is_dir() or not path.is_file():
             continue
         try:
-            meta, _ = _split_frontmatter(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            meta, body = _split_frontmatter(text)
             description = str(meta.get("description", "")).strip()
             if not description:
                 raise ExtensionError("missing description")
@@ -326,7 +429,11 @@ def _load_skills(folder: Path, skills: dict[str, Skill], warnings: list[str]) ->
             name = str(meta.get("name", "")).strip() or child.name
             disabled = _flag_value(meta.get("disable-model-invocation"))
             skills[name] = Skill(
-                name, description, path, model_invocable=not disabled
+                name,
+                description,
+                path,
+                model_invocable=not disabled,
+                _body=body,
             )
         except Exception as exc:
             warnings.append(f"extension skill {path}: {exc}")

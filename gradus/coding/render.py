@@ -17,6 +17,7 @@ from ..agent.types import (
     AgentEvent,
     ToolExecutionEnd,
     ToolExecutionStart,
+    UserMessageInjected,
 )
 from ..ai.types import TextDelta
 
@@ -40,6 +41,10 @@ def render(event: AgentEvent) -> str | None:
         first_line = event.result.content.splitlines()[0] if event.result.content else ""
         preview = f": {_shorten(first_line)}" if first_line else ""
         return f"\n[tool] {event.call.name} {status}{duration}{preview}"
+
+    if isinstance(event, UserMessageInjected):
+        label = "steer" if event.delivery == "steer" else "follow-up"
+        return f"\n[queued:{label}] {_shorten(event.message.content)}"
 
     if isinstance(event, AgentDone):
         line = (
@@ -70,6 +75,13 @@ def render_log(event: AgentEvent) -> str | None:
             "call_id": event.call.id,
             "duration_ms": event.duration_ms,
             "is_error": event.result.is_error,
+        }
+    elif isinstance(event, UserMessageInjected):
+        payload = {
+            "ts": timestamp,
+            "event": "user_message_injected",
+            "id": event.id,
+            "delivery": event.delivery,
         }
     elif isinstance(event, AgentError):
         payload = {

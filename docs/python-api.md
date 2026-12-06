@@ -80,6 +80,6 @@ finally:
 
 ## What comes out of the loop
 
-Every provider reduces to the same 12 streaming events in `gradus/ai/types.py`, so code that consumes `run_loop()` does not care which vendor is behind it. `agent` forwards those events unchanged and adds run-level ones (`AgentDone`, `AgentError`, tool lifecycle, usage).
+Every provider reduces to the same 12 streaming events in `gradus/ai/types.py`, so code that consumes `run_loop()` does not care which vendor is behind it. `agent` forwards those events unchanged and adds run-level ones (`UserMessageInjected`, `AgentDone`, `AgentError`, tool lifecycle, usage).
 
 Tools implement the `AgentTool` protocol — `async def execute(call_id, arguments, on_update) -> ToolResult`. `agent` defines it; `gradus/coding/tools/` has the file, search, shell and codemode implementations.

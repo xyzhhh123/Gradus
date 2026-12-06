@@ -25,6 +25,7 @@
 Needs Python 3.13 plus a model: three lines in `.env`. Full steps in [Quick start](#-quick-start).
 
 ```bash
+git clone https://github.com/xyzhhh123/Mneme.git
 git clone https://github.com/xyzhhh123/Gradus.git
 cd Gradus && uv sync
 uv run gradus
@@ -41,7 +42,7 @@ Three claims that separate it from the usual agent harness.
 ## ✨ Highlights
 
 - 🔌 **Four model protocols, one internal shape** — Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Gemini reduce to one message model plus 12 streaming events. Gemini follows the documented format and is still **in testing** (no live endpoint verified).
-- 🔁 **A tool loop with real control** — one async loop, 9 hooks, 8 run-level events, parallel tool execution, `steer` / `follow_up`, cancellation, and retries.
+- 🔁 **A tool loop with real control** — one async loop, 9 hooks, 9 run-level events, parallel tool execution, `steer` / `follow_up`, cancellation, and retries.
 - 🛡️ **Sandboxed execution** — `restricted` on Windows with no admin rights, plus `appcontainer` (deprecated), `docker`, and `local`. See [The sandbox](#-the-sandbox).
 - 👥 **More than one agent** — multi-agent teams, background tasks, scheduled jobs, and transcript recall ship as tools in the `coding` layer.
 - 🧩 **MCP and extensions** — project-scoped MCP servers with explicit trust and OAuth, plus Python tools, slash commands, and `SKILL.md` skills loaded from `.gradus/`.
@@ -59,7 +60,7 @@ uv sync
 Install it as a tool instead, if you would rather not keep a checkout around:
 
 ```bash
-uv tool install git+https://github.com/xyzhhh123/Gradus
+uv tool install --no-sources git+https://github.com/xyzhhh123/Gradus
 ```
 
 The examples below then run as `gradus` rather than `uv run gradus`.
@@ -103,14 +104,16 @@ It prints the address with the token in it. Building the bundle, the dev proxy, 
 
 ### 🧠 Persistent memory
 
-Gradus uses durable memory through the independently installed **[Mneme](https://github.com/xyzhhh123/Mneme)** package. `uv sync` installs a pinned revision, and memory is disabled by default. Enable it in the workspace `.env`:
+Gradus uses durable memory through the independently maintained **[Mneme](https://github.com/xyzhhh123/Mneme)** package. For source development, `uv sync` installs an editable package from the sibling `../Mneme` checkout; Git and packaged installs use the Mneme Git dependency from project metadata. Memory is disabled by default. Enable it in the workspace `.env`:
 
 ```ini
 GRADUS_MEMORY=true
 GRADUS_MEMORY_PROACTIVE=ask
 ```
 
-`gradus` and `gradus-serve` then expose the `memory` / `remember` / `forget` tools and the Web memory panel. Data lives under `~/.gradus/memory/` by default; set `MNEME_HOME` to use another directory. Run `uv run gradus-memory --help` for management commands.
+`gradus` and `gradus-serve` then expose `memory` / `memory_help` / `remember` / `memory_promote` / `forget` and the Web memory panel. `GradusScopeResolver` owns project/thread/benchmark scope selection; the model cannot choose scope. After a session closes, the background Dreaming worker creates note, playbook, topic, and wiki pages. Data lives under `~/.gradus/memory/` by default; set `MNEME_HOME` to use another directory. Run `uv run gradus-memory --help` for management commands.
+
+Dreaming scope clustering prefers embedding-vector neighbors. If embeddings are not configured or semantic retrieval fails, it falls back to title/body term overlap and Markdown graph neighbors.
 
 ### 🧪 Run the tests
 
@@ -118,7 +121,7 @@ GRADUS_MEMORY_PROACTIVE=ask
 uv run pytest -q
 ```
 
-1111 tests pass offline in about 70 seconds. Another 15 are live checks that skip by default: sandbox contracts need `GRADUS_SANDBOX_LIVE=1`, container tests need `GRADUS_DOCKER_LIVE=1`.
+The full offline suite runs in about a minute. Another 15 are live checks that skip by default: sandbox contracts need `GRADUS_SANDBOX_LIVE=1`, container tests need `GRADUS_DOCKER_LIVE=1`.
 
 ## 🔒 The sandbox
 
@@ -220,7 +223,7 @@ Gradus/
 └── web/      # browser bundle
 ```
 
-Python 3.13 · runtime dependencies: `httpx`, `httpx2`, `jsonschema`, `mcp`, and the external `mneme` Git package · managed with `uv`.
+Python 3.13 · runtime dependencies: `httpx`, `httpx2`, `jsonschema`, `mcp`, and the sibling `Mneme` development project (its Git package for published installs) · managed with `uv`.
 
 ## 📚 Documentation
 

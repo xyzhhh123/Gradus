@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { Plugin } from '@deepseek-ai/cordis'
 import {
   CAPABILITY_APPROVAL_MANAGE,
+  CAPABILITY_SESSION_FOLLOW_UP,
+  CAPABILITY_SESSION_STEER,
   type ApprovalModeWire,
   type ModelInfo,
 } from '../protocol/frames'
@@ -198,6 +200,9 @@ function ComposerBlock({ state, actions }: RootProps) {
   const input = useRef<HTMLTextAreaElement>(null)
   const running = state.status === 'running'
   const offline = state.connection !== 'open'
+  const canSteer = state.capabilities.includes(CAPABILITY_SESSION_STEER)
+  const canFollowUp = state.capabilities.includes(CAPABILITY_SESSION_FOLLOW_UP)
+  const canQueue = running && (canSteer || canFollowUp)
 
   const resize = () => {
     const element = input.current
@@ -208,8 +213,24 @@ function ComposerBlock({ state, actions }: RootProps) {
 
   const submit = () => {
     const value = text.trim()
-    if (!value || running || offline) return
-    actions.prompt(value)
+    if (!value || offline) return
+    if (running) {
+      if (!canSteer) return
+      actions.steer(value)
+    } else {
+      actions.prompt(value)
+    }
+    setText('')
+    requestAnimationFrame(() => {
+      resize()
+      input.current?.focus()
+    })
+  }
+
+  const submitFollowUp = () => {
+    const value = text.trim()
+    if (!value || offline || !running || !canFollowUp) return
+    actions.followUp(value)
     setText('')
     requestAnimationFrame(() => {
       resize()
@@ -229,7 +250,15 @@ function ComposerBlock({ state, actions }: RootProps) {
         ref={input}
         value={text}
         rows={1}
-        placeholder={offline ? '连接中…' : '给 Gradus 发送消息…'}
+        placeholder={
+          offline
+            ? '连接中…'
+            : running
+              ? canQueue
+                ? '运行中：Enter 立即修正，Ctrl/⌘+Enter 完成后执行'
+                : '当前后端不支持运行中消息'
+              : '给 Gradus 发送消息…'
+        }
         onChange={event => {
           setText(event.target.value)
           resize()
@@ -237,7 +266,11 @@ function ComposerBlock({ state, actions }: RootProps) {
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
           event.preventDefault()
-          submit()
+          if (running && (event.ctrlKey || event.metaKey)) {
+            submitFollowUp()
+          } else {
+            submit()
+          }
         }}
       />
 
@@ -257,23 +290,68 @@ function ComposerBlock({ state, actions }: RootProps) {
             disabled={running || state.models.length === 0}
             onSelect={actions.selectModel}
           />
-          <span className="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+          <span className="composer-hint">
+            {running && canQueue
+              ? 'Enter 立即修正 · Ctrl/⌘+Enter 完成后执行'
+              : 'Enter 发送 · Shift+Enter 换行'}
+          </span>
         </div>
-        {running ? (
-          <button type="button" className="round" title="停止" onClick={actions.cancel}>
-            <StopIcon />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="round round-primary"
-            title="发送"
-            disabled={offline || text.trim() === ''}
-          >
-            <SendIcon />
-          </button>
-        )}
+        <div className="composer-actions">
+          {running && canFollowUp && (
+            <button
+              type="button"
+              className="composer-secondary"
+              title="当前任务完成后执行"
+              onClick={submitFollowUp}
+              disabled={offline || text.trim() === ''}
+            >
+              完成后执行
+            </button>
+          )}
+          {running && canSteer && (
+            <button
+              type="submit"
+              className="round round-primary"
+              title="立即修正当前任务"
+              disabled={offline || text.trim() === ''}
+            >
+              <SendIcon />
+            </button>
+          )}
+          {running ? (
+            <button type="button" className="round" title="停止" onClick={actions.cancel}>
+              <StopIcon />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="round round-primary"
+              title="发送"
+              disabled={offline || text.trim() === ''}
+            >
+              <SendIcon />
+            </button>
+          )}
+        </div>
       </div>
+      {state.pendingUserMessages.length > 0 && (
+        <div className="pending-messages" aria-live="polite">
+          {state.pendingUserMessages.map(item => (
+            <div className="pending-message" key={item.id}>
+              <span className="pending-message-label">
+                {item.delivery === 'steer' ? '待处理 · 立即修正' : '待处理 · 完成后执行'}
+              </span>
+              <span className="pending-message-text">{item.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {state.queueNotice && (
+        <div className="queue-notice" role="status">
+          {state.queueNotice.status === 'dropped' ? '未执行' : '未排队'}
+          ：{state.queueNotice.text || state.queueNotice.reason || '消息未送达'}
+        </div>
+      )}
     </form>
   )
 }

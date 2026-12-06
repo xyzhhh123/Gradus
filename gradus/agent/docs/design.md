@@ -35,7 +35,7 @@ ai/       Provider、内部协议
 ### 3.1 两层事件
 
 - `ai` 的 12 个事件描述**一次模型请求**：`StreamStart` → 各内容块三阶段 → `StreamDone` / `StreamError`。
-- `agent` 的 8 个事件描述**整次运行**：运行开始、轮次边界、工具执行、终止结果。
+- `agent` 的 9 个事件描述**整次运行**：运行开始、轮次边界、待注入消息消费、工具执行、终止结果。
 - `agent` 把 12 个事件原样透传，夹在自己的事件之间。
 
 ### 3.2 事件顺序
@@ -45,6 +45,7 @@ ai/       Provider、内部协议
 ```text
 AgentStart
 TurnStart(0)
+  UserMessageInjected(...)              # 可选：steering 在请求前被消费
   StreamStart
   TextStart / TextDelta / TextEnd
   ToolCallStart / ToolCallDelta / ToolCallEnd
@@ -53,6 +54,7 @@ TurnStart(0)
   ToolExecutionUpdate(read_file, "...")   # 可选，0..n 条
   ToolExecutionEnd(read_file)
 TurnEnd(assistant_0, [tool_result_0], usage_0)
+UserMessageInjected(...)                # 可选：steering 在 TurnEnd 后被消费
 TurnStart(1)
   StreamStart
   TextStart / TextDelta / TextEnd
@@ -80,6 +82,7 @@ AgentError("provider", message, partial, new_messages, usage)
 | --- | --- | --- |
 | `AgentStart` | 无 | 运行开始 |
 | `TurnStart` | `turn: int` | 每次模型请求前，从 0 递增 |
+| `UserMessageInjected` | `id`、`delivery`、`message` | steering/follow-up 在真实 drain 点被消费 |
 | `ToolExecutionStart` | `call: ToolCallBlock` | 工具执行前 |
 | `ToolExecutionUpdate` | `call: ToolCallBlock`、`partial: str` | 工具执行过程中，0..n 次 |
 | `ToolExecutionEnd` | `call: ToolCallBlock`、`result: ToolResult`、`duration_ms: int \| None` | 工具执行后 |
@@ -411,7 +414,7 @@ on_max_turns：轮次到达上限、尚未发 AgentError(max_turns) 时。
 
 已完成：
 
-- `types.py`：`ToolResult`、`ToolCapability`、结构化结果文本渲染 + 8 个运行级事件 + `AgentEvent`。
+- `types.py`：`ToolResult`、`ToolCapability`、结构化结果文本渲染 + 9 个运行级事件 + `AgentEvent`。
 - `hooks.py`：`before_run`、`transform_messages`、`prepare_request`、`before_tool_call`、`after_tool_call`、`finish_turn`、`prepare_next_turn`、`before_finish`、`on_max_turns`。
 - `base.py`：`AgentTool` 协议（含 `execution_mode`、可选 `capability`）+ `LoopConfig`（含 `allow_parallel_tools`、`hooks: AgentHooks`、`tool_timeout`）。
 - `validation.py`：`jsonschema`（Draft 2020-12）参数校验，错误消息按字段路径排序。

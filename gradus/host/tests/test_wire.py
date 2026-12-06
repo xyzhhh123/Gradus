@@ -206,7 +206,7 @@ class WireTest(unittest.TestCase):
 
         payload = snapshot_payload(session)
 
-        assert payload["protocolVersion"] == 1
+        assert payload["protocolVersion"] == 2
         assert payload["messages"] == [{"id": "m-0", "role": "user", "text": "hi"}]
         assert payload["tools"] == ["bash"]
         assert payload["workspace"] == "/tmp/demo"
@@ -223,6 +223,8 @@ class WireTest(unittest.TestCase):
         }
         assert "session/message" in payload["capabilities"]
         assert "approval/manage" in payload["capabilities"]
+        assert "session/steer" in payload["capabilities"]
+        assert "session/follow_up" in payload["capabilities"]
 
 
 class UsageTotalsPayloadTest(unittest.TestCase):

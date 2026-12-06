@@ -41,11 +41,10 @@ from ctypes import wintypes
 from pathlib import Path
 from warnings import deprecated
 
-from .sandbox import Environment, SandboxError, _pid_alive, create_scratch, current_user
+from .sandbox import SandboxError, _pid_alive, create_scratch, current_user
 from .win32 import (
     CREATE_UNICODE_ENVIRONMENT,
     EXTENDED_STARTUPINFO_PRESENT,
-    ICACLS_TIMEOUT as _ICACLS_TIMEOUT,
     PROCESS_INFORMATION,
     SECURITY_ATTRIBUTES,
     STARTF_USESTDHANDLES,

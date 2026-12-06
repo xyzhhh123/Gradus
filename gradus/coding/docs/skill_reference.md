@@ -118,30 +118,31 @@ Codex 的调研里有一句评价很到位：把"是否真读完、读了哪些�
 | allowed-tools | **未实现** | **未实现** | **未实现** | 仅信息性 | 无 | **真执行** |
 | 观测 | 调用事件 + 预算直方图 | 冲突诊断 | 目录 change 事件 | usage.json + linter | 无 | lock + 漂移状态机 |
 
-## 7. Gradus 现在是什么样
+## 7. Gradus 当前状态（P1 已完成）
 
 | 项 | 现状 | 证据 |
 | --- | --- | --- |
-| 目录 | 只有项目级 `＜workspace＞/.gradus/extensions/skills/＜name＞/SKILL.md` | `extensions.py:30,111` |
-| 元数据 | `name`（可选，缺省目录名）+ `description`（必填，缺失→警告并跳过） | `extensions.py:220-236` |
-| 清单 | 系统提示里 `Skills (read the file when the description matches):` + `- name: desc (path)` | `extensions.py:147-155`、`session.py:504-514` |
-| 正文 | 模型 `read_file` 那个路径；用户 `/skill:name` 展开（支持 `$ARGUMENTS`） | `extensions.py:93-106`、`session.py:1640` |
-| 信任 | 项目级扩展目录必须先信任，否则跳过并告警 | `session.py:1175-1187` |
-| 重载 | `/reload` 重读扩展并重建 Agent | `cli.py:125-135` |
+| 目录 | 用户级 + 项目级双根目录 | `extensions.py` |
+| 元数据 | `name`（可选，缺省目录名）+ `description`（必填，缺失→警告并跳过） | `extensions.py` |
+| 清单 | 系统提示里 `- name: description`，有 6000 字符总预算；超限压缩描述再省略 | `extensions.skills_section` |
+| 正文 | 加载时固定快照；`use_skill` 和 `/skill:` 都只取 8000 字符分片，可 offset 续读；手动技能由 `/skill:` 授权续读 | `tools/skill.py` |
+| 资源 | `use_skill_resource(name, path, offset)` 读取技能目录内 UTF-8 资源；接受相对路径或 `skill://name/...` | `tools/skill.py` |
+| 信任 | MCP 与 extensions 分别保存内容 manifest；连接校验两者，`/reload` 只校验 extensions | `mcp.is_trusted` |
+| 重载 | `/reload` 重读扩展并重建 Agent；内容变化需要重新确认 | `Session.reload` |
 
-也就是说：**Gradus 走的是 pi 那条路**（描述常驻 + 模型自己 read + 斜杠命令），
-清单也放在系统提示里——和 pi 一样，继承了"清单变化污染前缀缓存"的问题。
+也就是说：**Gradus 现在采用两段式披露**：索引常驻但受总预算控制，正文和资源通过受控工具按需读取。
 
-### 已定方案（B：两段式披露 + 双根目录）
+### 已实现方案（B：两段式披露 + 双根目录）
 
 采纳的是「索引常驻 + 正文工具化」这一档（见 `design.md` §5.8.1）：
 
-- 索引只放 `name: description`（描述截断到 200），**不带路径**；
-- 正文由常驻工具 `use_skill(name, offset=0)` 提供，单次 8,000 字符、可续读、调用即记一次使用；
-- 用户入口 `/skill:name` 保留，与工具共用使用计数（`Session.skills_used`，只在内存）；
+- 索引只放 `name: description`，**不带路径**，总字符预算 6000；
+- 正文由常驻工具 `use_skill(name, offset=0)` 提供，单次 8,000 字符、可续读；
+- 用户入口 `/skill:name` 保留，但同样只注入第一段；
+- 技能资源由 `use_skill_resource` 读取；
 - 双根目录：用户级 `~/.gradus/extensions`（总是加载、不需信任、只放 skills/commands）+
   项目级（信任后加载、可放 tools）；**同名时用户级优先**；
-- 资源目录（`references/`、`scripts/`、`templates/`）只定约定，不自动列清单。
+- 技能正文在加载时固定快照，避免同一会话不同分片来自不同版本。
 
 ### 仍然没做的（都已确认不做或待定）
 
@@ -149,20 +150,18 @@ Codex 的调研里有一句评价很到位：把"是否真读完、读了哪些�
 | --- | --- | --- |
 | `allowed-tools` | **不做** | 六家里只有 reasonix 真做；其余都只写在文档里 |
 | 只允许用户调用（`disable-model-invocation`） | **已做** | 不进索引、`use_skill` 拒绝、`/skill:` 照常 |
-| 清单预算与"省略 N 个" | 待定（P3） | 技能数量真的上来才需要 |
+| 清单预算与"省略 N 个" | **已做** | 6000 字符预算，超限压缩和省略 |
 | 用户级工具代码 | **不做** | 没有信任门控，只放文本类扩展 |
 | 自动路由 / triggers | 不做 | 只有 reasonix 做，收益不明 |
 | 使用记录落盘 | 暂不做 | 会话文件加第六种记录要改格式版本 |
 
-### 建议顺序
+### 历史修复顺序（记录）
 
 | 优先级 | 做什么 | 为什么 |
 | --- | --- | --- |
-| P0 | 从 `tool_root` 加载扩展 | 真 bug，副本会话里技能读的是另一份文件 |
-| P1 | 加 `use_skill(name)` 工具，正文由它返回并记录使用 | 去掉路径依赖、可审计；用户 `/skill:` 保留 |
-| P2 | `frontmatter` 加 `disable-model-invocation`（默认 false） | 便宜、和 pi/DSH 语义一致；先解决"不该被模型自己翻出来"的技能 |
-| P3 | 清单加预算与"省略 N 个"提示（参考 Codex 的 2% 预算） | 技能变多以后才需要，但结构现在就该留 |
-| P4 | 用户级目录 + 附带资源清单（`references/` 等） | 生态层面的东西，等真的有人写技能再做 |
+| P1 | `/skill:` 分片、资源工具、trust manifest、索引预算 | **已完成** |
+| P2 | YAML parser、同 scope 重名、计数语义、正文缓存 | 待后续 |
+| P3 | 技能检索/分类索引、allowed-tools 等规模化能力 | 暂不启用 |
 
 **明确不做的两件**：
 

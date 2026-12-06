@@ -25,6 +25,7 @@
 需要 Python 3.13，以及一个模型（`.env` 里三行）。完整步骤见[快速开始](#-快速开始)。
 
 ```bash
+git clone https://github.com/xyzhhh123/Mneme.git
 git clone https://github.com/xyzhhh123/Gradus.git
 cd Gradus && uv sync
 uv run gradus
@@ -41,7 +42,7 @@ uv run gradus
 ## ✨ 特性
 
 - 🔌 **四种模型协议，一套内部形状** —— Anthropic Messages、OpenAI Chat Completions、OpenAI Responses、Gemini 统一成一套消息模型与 12 个流式事件。Gemini 按官方格式实现，仍是**测试中**（尚未用真实端点验证）。
-- 🔁 **真正可控的工具循环** —— 单层异步循环、9 个 hook、8 个运行级事件、并行工具、`steer` / `follow_up`、取消与重试。
+- 🔁 **真正可控的工具循环** —— 单层异步循环、9 个 hook、9 个运行级事件、并行工具、`steer` / `follow_up`、取消与重试。
 - 🛡️ **沙箱执行** —— Windows 免管理员即可用的 `restricted`，另有 `appcontainer`（已弃用）、`docker`、`local`。见[沙箱](#-沙箱)。
 - 👥 **不止一个 agent** —— 多 agent 团队、后台任务、定时任务、历史召回，都以工具形式内置在 `coding` 层。
 - 🧩 **MCP 与扩展** —— 项目级 MCP server（显式信任 + OAuth），以及从 `.gradus/` 加载的 Python 工具、斜杠命令与 `SKILL.md` 技能。
@@ -59,7 +60,7 @@ uv sync
 不想保留仓库副本的话，也可以直接装成工具：
 
 ```bash
-uv tool install git+https://github.com/xyzhhh123/Gradus
+uv tool install --no-sources git+https://github.com/xyzhhh123/Gradus
 ```
 
 下面的示例把 `uv run gradus` 换成 `gradus` 即可。
@@ -103,14 +104,16 @@ uv run gradus-serve --port 8765 --token dev
 
 ### 🧠 持久记忆
 
-Gradus 通过独立安装的 **[Mneme](https://github.com/xyzhhh123/Mneme)** 包使用长期记忆。`uv sync` 会安装固定版本，记忆功能默认关闭。在 workspace 的 `.env` 中启用：
+Gradus 通过独立安装的 **[Mneme](https://github.com/xyzhhh123/Mneme)** 包使用长期记忆。源码开发时 `uv sync` 从同级 `../Mneme` 安装 editable 包；从 Git URL 安装时使用项目元数据中的 Mneme Git 依赖。记忆功能默认关闭。在 workspace 的 `.env` 中启用：
 
 ```ini
 GRADUS_MEMORY=true
 GRADUS_MEMORY_PROACTIVE=ask
 ```
 
-启动 `gradus` 或 `gradus-serve` 后会出现 `memory` / `remember` / `forget` 工具与 Web 记忆面板。数据默认保存在 `~/.gradus/memory/`，可用 `MNEME_HOME` 指定其他目录；`uv run gradus-memory --help` 可查看管理命令。
+启动 `gradus` 或 `gradus-serve` 后会出现 `memory` / `memory_help` / `remember` / `memory_promote` / `forget` 工具与 Web 记忆面板。`GradusScopeResolver` 负责 project/thread/benchmark scope，模型不能自行选择 scope。会话关闭后，后台 Dreaming worker 自动生成 note、playbook、topic 和 wiki。数据默认保存在 `~/.gradus/memory/`，可用 `MNEME_HOME` 指定其他目录；`uv run gradus-memory --help` 可查看管理命令。
+
+Dreaming 的 scope 聚类会优先使用 embedding 向量邻居；未配置 embedding 或向量检索失败时，自动退回标题/正文词面和 Markdown graph 邻居。
 
 ### 🧪 运行测试
 
@@ -118,7 +121,7 @@ GRADUS_MEMORY_PROACTIVE=ask
 uv run pytest -q
 ```
 
-离线跑 1111 个用例通过，约 70 秒。另有 15 个实机用例默认跳过：沙箱契约需要 `GRADUS_SANDBOX_LIVE=1`，容器测试需要 `GRADUS_DOCKER_LIVE=1`。
+离线默认跑完整套件，约 1 分钟。另有 15 个实机用例默认跳过：沙箱契约需要 `GRADUS_SANDBOX_LIVE=1`，容器测试需要 `GRADUS_DOCKER_LIVE=1`。
 
 ## 🔒 沙箱
 
@@ -220,7 +223,7 @@ Gradus/
 └── web/      # 浏览器 bundle
 ```
 
-Python 3.13 · 运行依赖：`httpx`、`httpx2`、`jsonschema`、`mcp`、外部 `mneme` Git 包 · 环境用 `uv` 管理。
+Python 3.13 · 运行依赖：`httpx`、`httpx2`、`jsonschema`、`mcp`、同级的 `Mneme` 开发项目（发布安装时使用其 Git 包）· 环境用 `uv` 管理。
 
 ## 📚 文档
 

@@ -57,6 +57,19 @@ Switching does not start a new session. History is the provider-neutral represen
 
 Vendor-private fields such as a thinking block's `signature` are not converted; they may be dropped or passed through unchanged.
 
+## Steering and follow-up
+
+While a run is active, the composer can queue one of two message types:
+
+- **Steering** (`session/steer`): amend the current task before the next model request.
+- **Follow-up** (`session/follow_up`): run after the current task would otherwise stop.
+
+Enter sends steering while running; Ctrl/Cmd+Enter queues a follow-up. The controls only appear when the host advertises `session/steer` and `session/follow_up`.
+
+Queued messages never enter formal history immediately. The host returns `session/queue_state` with `queued`, `consumed`, `dropped`, or `rejected`. The Web UI keeps queued messages in a separate pending list; only `consumed` produces a formal user message. Reconnects, session switches, cancellation, and run completion clear or drop pending entries.
+
+Protocol version 2 introduced these frames and capabilities. Older hosts continue to work because the Web UI hides the in-run composer actions when the capabilities are absent. Older clients can continue sending `session/prompt` and ignore the additional snapshot capabilities.
+
 ## The token
 
 `/ws` closes with `4401` unless the request carries the token the host started with. The frontend reads it from the page URL (`?token=…`), so the page URL and `--token` have to agree. Omit `--token` and the host generates one and prints the matching URL.

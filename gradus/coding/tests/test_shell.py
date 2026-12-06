@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 import tempfile
 import unittest
@@ -9,7 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gradus.coding.tools import shell
-from gradus.coding.tools.shell import BASH_SPEC, ShellTool, create_shell_tools
+from gradus.coding.tools.shell import (
+    BASH_SPEC,
+    POWERSHELL_SPEC,
+    ShellTool,
+    create_shell_tools,
+)
 
 
 class ShellToolTest(unittest.IsolatedAsyncioTestCase):
@@ -149,3 +155,51 @@ class CreateShellToolsTest(unittest.TestCase):
             tools = create_shell_tools(".", output_chars=777)
 
         self.assertEqual([tool._output_chars for tool in tools], [777, 777])
+
+
+@unittest.skipUnless(sys.platform == "win32", "PowerShell exit semantics")
+class PowerShellExitCodeTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        executable = shutil.which("pwsh") or shutil.which("powershell")
+        if executable is None:
+            self.skipTest("PowerShell is not installed")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tool = ShellTool(
+            Path(self._tmp.name),
+            executable,
+            ("-NoProfile", "-NonInteractive", "-Command"),
+            POWERSHELL_SPEC,
+        )
+
+    async def asyncTearDown(self) -> None:
+        self._tmp.cleanup()
+
+    async def test_trailing_status_output_preserves_native_failure(self):
+        result = await self.tool.execute(
+            "c1",
+            {
+                "command": (
+                    'python -c "import sys; sys.exit(7)" 2>&1 '
+                    '| Select-Object -Last 10; "EXIT=$LASTEXITCODE"'
+                )
+            },
+        )
+
+        self.assertTrue(result.is_error)
+        self.assertIn("EXIT=7", result.content)
+        self.assertIn("[exit code 7]", result.content)
+
+    async def test_trailing_status_output_keeps_success(self):
+        result = await self.tool.execute(
+            "c1",
+            {
+                "command": (
+                    'python -c "print(123)" 2>&1 '
+                    '| Select-Object -Last 10; "EXIT=$LASTEXITCODE"'
+                )
+            },
+        )
+
+        self.assertFalse(result.is_error)
+        self.assertIn("123", result.content)
+        self.assertIn("EXIT=0", result.content)

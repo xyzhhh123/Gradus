@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import hashlib
 import json
 import re
 import tempfile
@@ -60,6 +61,11 @@ STDERR_TAIL_CHARS = 2000
 
 #: 信任记录放在用户目录，按项目绝对路径记。
 TRUST_RELPATH = Path(".gradus") / "trusted.json"
+TRUST_VERSION = 2
+TRUST_CONTENT_PATHS = (
+    ("mcp", Path(".gradus") / "mcp.json"),
+    ("extensions", Path(".gradus") / "extensions"),
+)
 
 #: 暴露给模型的名字分隔符，同时避免不同 server 的同名工具冲突。
 NAME_SEPARATOR = "__"
@@ -356,30 +362,26 @@ def default_config_path(workspace: str | Path) -> Path:
 
 
 def forget_trust(workspace: str | Path) -> bool:
-    """撤销项目的 MCP 信任；返回文件里是否真的有一条被删掉。
+    """撤销项目信任；返回文件里是否真的有一条被删掉。
 
     文件不存在或损坏都当作"本来就没信任"，不报错也不重建。
     """
     path = trust_file()
-    if not path.exists():
-        return False
-
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-
-    projects = data.get("projects") if isinstance(data, dict) else None
-    if not isinstance(projects, list):
-        return False
-
+    projects = _trusted_projects(path)
     target = str(Path(workspace).expanduser().resolve())
-    kept = [item for item in projects if item != target]
-    if len(kept) == len(projects):
+    if target not in projects:
         return False
+    projects.pop(target, None)
 
     path.write_text(
-        json.dumps({"projects": kept}, ensure_ascii=False, indent=2),
+        json.dumps(
+            {
+                "version": TRUST_VERSION,
+                "projects": projects,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
         encoding="utf-8",
     )
     return True
@@ -398,44 +400,174 @@ def trust_file() -> Path:
     return gradus_home() / "trusted.json"
 
 
-def is_trusted(workspace: str | Path) -> bool:
-    """项目是否已被允许执行它自己的 mcp.json。"""
-    path = trust_file()
-    if not path.exists():
-        return False
+def _update_manifest(
+    digest: Any,
+    label: str,
+    path: Path,
+    seen: set[str],
+) -> None:
+    if path.is_symlink():
+        try:
+            target = path.resolve(strict=True)
+        except OSError as exc:
+            digest.update(f"E\0{label}\0{exc}\0".encode("utf-8", errors="replace"))
+            return
+        digest.update(f"L\0{label}\0{target.as_posix()}\0".encode("utf-8"))
+        _update_manifest(digest, f"{label}@target", target, seen)
+        return
 
+    if path.is_dir():
+        resolved = str(path.resolve())
+        if resolved in seen:
+            digest.update(f"R\0{label}\0{resolved}\0".encode("utf-8"))
+            return
+        seen.add(resolved)
+        digest.update(f"D\0{label}\0".encode("utf-8"))
+        try:
+            children = sorted(path.iterdir(), key=lambda item: item.name)
+        except OSError as exc:
+            digest.update(f"E\0{label}\0{exc}\0".encode("utf-8", errors="replace"))
+            return
+        for child in children:
+            if child.name in {"__pycache__", ".git"} or child.suffix in {".pyc", ".pyo"}:
+                continue
+            _update_manifest(digest, f"{label}/{child.name}", child, seen)
+        return
+
+    if path.is_file():
+        digest.update(f"F\0{label}\0".encode("utf-8"))
+        try:
+            with path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+        except OSError as exc:
+            digest.update(f"E\0{label}\0{exc}\0".encode("utf-8", errors="replace"))
+        return
+
+    digest.update(f"M\0{label}\0".encode("utf-8"))
+
+
+def project_manifest_parts(workspace: str | Path) -> dict[str, str]:
+    """Hash MCP config and project extension contents independently."""
+    root = Path(workspace).expanduser().resolve()
+    parts: dict[str, str] = {}
+    for key, relative in TRUST_CONTENT_PATHS:
+        digest = hashlib.sha256()
+        digest.update(f"gradus-trust-v{TRUST_VERSION}\0{key}\0".encode())
+        seen: set[str] = set()
+        path = root / relative
+        if path.exists() or path.is_symlink():
+            _update_manifest(digest, relative.as_posix(), path, seen)
+        parts[key] = digest.hexdigest()
+    return parts
+
+
+def project_manifest(workspace: str | Path) -> str:
+    """Combined digest for diagnostics and compatibility checks."""
+    parts = project_manifest_parts(workspace)
+    return hashlib.sha256(
+        json.dumps(parts, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def extensions_manifest(workspace: str | Path) -> str:
+    return project_manifest_parts(workspace)["extensions"]
+
+
+def _trusted_projects(path: Path) -> dict[str, dict[str, str]]:
+    if not path.exists():
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return False
-
+        return {}
     projects = data.get("projects") if isinstance(data, dict) else None
-    if not isinstance(projects, list):
+    if isinstance(projects, list):
+        return {}
+    if not isinstance(projects, dict):
+        return {}
+    trusted: dict[str, dict[str, str]] = {}
+    for key, value in projects.items():
+        if not isinstance(key, str) or not isinstance(value, dict):
+            continue
+        parts = {
+            name: item
+            for name, item in value.items()
+            if name in {"mcp", "extensions"} and isinstance(item, str)
+        }
+        if parts:
+            trusted[key] = parts
+    return trusted
+
+
+def is_trusted(workspace: str | Path) -> bool:
+    """Whether current project MCP/extension contents match the trusted manifest."""
+    path = trust_file()
+    target = str(Path(workspace).expanduser().resolve())
+    stored = _trusted_projects(path).get(target)
+    if not stored:
         return False
-    return str(Path(workspace).expanduser().resolve()) in projects
+    try:
+        current = project_manifest_parts(workspace)
+    except OSError:
+        return False
+    return stored == current
+
+
+def is_extensions_trusted(workspace: str | Path) -> bool:
+    """Whether project extension contents still match their approved digest."""
+    path = trust_file()
+    target = str(Path(workspace).expanduser().resolve())
+    stored = _trusted_projects(path).get(target)
+    if not stored or "extensions" not in stored:
+        return False
+    try:
+        return stored["extensions"] == extensions_manifest(workspace)
+    except OSError:
+        return False
 
 
 def remember_trust(workspace: str | Path) -> None:
-    """把项目绝对路径记进用户级信任文件；文件损坏时重建。"""
+    """Record the current project content manifest as trusted."""
     path = trust_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-
-    projects: list[str] = []
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("projects"), list):
-                projects = [item for item in data["projects"] if isinstance(item, str)]
-        except (OSError, json.JSONDecodeError):
-            projects = []
-
+    projects = _trusted_projects(path)
     target = str(Path(workspace).expanduser().resolve())
-    if target not in projects:
-        projects.append(target)
+    projects[target] = project_manifest_parts(target)
     path.write_text(
-        json.dumps({"projects": projects}, ensure_ascii=False, indent=2),
+        json.dumps(
+            {
+                "version": TRUST_VERSION,
+                "projects": projects,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
         encoding="utf-8",
     )
+
+
+def remember_extensions_trust(workspace: str | Path) -> bool:
+    """Update only the extension digest, preserving the approved MCP digest."""
+    path = trust_file()
+    projects = _trusted_projects(path)
+    target = str(Path(workspace).expanduser().resolve())
+    record = projects.get(target)
+    if not record or "mcp" not in record:
+        return False
+    updated = dict(record)
+    updated["extensions"] = extensions_manifest(target)
+    projects[target] = updated
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {"version": TRUST_VERSION, "projects": projects},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return True
 
 
 def load_servers(path: str | Path) -> list[McpServer]:

@@ -20,6 +20,51 @@ def _tool(name: str, description: str = "") -> FunctionTool:
 
 
 class ToolSearchTest(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_lists_names_and_descriptions_without_loading(self):
+        pool = [
+            _tool("mcp__demo__add", "Add two numbers"),
+            _tool("mcp__demo__search", "Search demo records"),
+        ]
+        search = ToolSearchTool(pool)
+
+        text = search.catalog_text()
+
+        self.assertIn("- mcp__demo__add: Add two numbers", text)
+        self.assertIn("- mcp__demo__search: Search demo records", text)
+        self.assertEqual(search.take_pending(), [])
+
+    async def test_catalog_caps_at_20_and_reports_remainder(self):
+        pool = [_tool(f"tool_{index}", f"description {index}") for index in range(25)]
+        search = ToolSearchTool(pool)
+
+        text = search.catalog_text()
+
+        self.assertEqual(
+            len([line for line in text.splitlines() if line.startswith("- tool_")]),
+            20,
+        )
+        self.assertIn("- 还有 5 个未展示工具", text)
+
+    async def test_system_guidance_contains_catalog_and_excludes_hidden(self):
+        deferred = _tool("mcp__demo__add", "Add two numbers")
+        hidden = _tool("secret_internal", "must never appear")
+        search = ToolSearchTool([deferred])
+
+        text = session._compose_system(
+            "base",
+            (),
+            search,
+            (("demo", "Demo tools"),),
+            (),
+            (),
+        )
+
+        self.assertIn("Some tools are not loaded yet", text)
+        self.assertIn("Discoverable tools", text)
+        self.assertIn("mcp__demo__add: Add two numbers", text)
+        self.assertIn("demo: Demo tools", text)
+        self.assertNotIn(hidden.spec.name, text)
+
     async def test_ranks_by_name_and_description(self):
         pool = [
             _tool("mcp__github__search_code", "Search code in repositories"),

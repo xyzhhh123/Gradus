@@ -31,6 +31,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from typing import Any
+from uuid import uuid4
 
 from ..ai.base import Provider, Request
 from ..ai.types import (
@@ -59,6 +60,7 @@ from .hooks import (
     TransformMessagesContext,
     TurnAction,
 )
+from .queues import QueuedUserMessage, QueueDelivery
 from .types import (
     AgentDone,
     AgentError,
@@ -70,6 +72,7 @@ from .types import (
     ToolResult,
     TurnEnd,
     TurnStart,
+    UserMessageInjected,
     model_visible_tool_content,
 )
 from .validation import validate_arguments
@@ -178,15 +181,22 @@ async def _run_loop_events(
 
         # steering：请求前把运行中插话并入 transcript，随本轮一起提交。
         try:
-            steering = _take_messages(config.get_steering_messages)
+            steering = _take_queue_items(config.get_steering_messages, "steer")
         except Exception as exc:
             yield _config_error(
                 "get_steering_messages", exc, new_messages, total_usage
             )
             return
         if steering:
-            transcript.extend(steering)
-            pending_messages.extend(steering)
+            for item in steering:
+                yield UserMessageInjected(
+                    id=item.id,
+                    delivery="steer",
+                    message=item.message,
+                )
+            steering_messages = [item.message for item in steering]
+            transcript.extend(steering_messages)
+            pending_messages.extend(steering_messages)
 
         # transform_messages: 只影响本次请求，不写回 transcript
         request_messages = list(transcript)
@@ -448,7 +458,7 @@ async def _run_loop_events(
 
         # steering：本轮结束后再排空一次，新插话留给下一轮请求。
         try:
-            steering = _take_messages(config.get_steering_messages)
+            steering = _take_queue_items(config.get_steering_messages, "steer")
         except Exception as exc:
             yield _config_error(
                 "get_steering_messages", exc, new_messages, total_usage
@@ -456,8 +466,15 @@ async def _run_loop_events(
             return
         steering_added = bool(steering)
         if steering:
-            transcript.extend(steering)
-            pending_messages.extend(steering)
+            for item in steering:
+                yield UserMessageInjected(
+                    id=item.id,
+                    delivery="steer",
+                    message=item.message,
+                )
+            steering_messages = [item.message for item in steering]
+            transcript.extend(steering_messages)
+            pending_messages.extend(steering_messages)
 
         should_continue = (
             (stop_reason == "tool_use" and not batch_terminated)
@@ -471,15 +488,25 @@ async def _run_loop_events(
         # follow-up：本来要停止时，再看有没有追加任务。
         if not should_continue:
             try:
-                follow_up = _take_messages(config.get_follow_up_messages)
+                follow_up = _take_queue_items(
+                    config.get_follow_up_messages,
+                    "follow_up",
+                )
             except Exception as exc:
                 yield _config_error(
                     "get_follow_up_messages", exc, new_messages, total_usage
                 )
                 return
             if follow_up:
-                transcript.extend(follow_up)
-                pending_messages.extend(follow_up)
+                for item in follow_up:
+                    yield UserMessageInjected(
+                        id=item.id,
+                        delivery="follow_up",
+                        message=item.message,
+                    )
+                follow_up_messages = [item.message for item in follow_up]
+                transcript.extend(follow_up_messages)
+                pending_messages.extend(follow_up_messages)
                 should_continue = True
 
         if not should_continue:
@@ -662,13 +689,31 @@ def _config_error(
     )
 
 
-def _take_messages(
-    getter: Callable[[], Sequence[Message]] | None,
-) -> list[Message]:
-    """同步取出待注入消息；没有 getter 时返回空列表。"""
+def _take_queue_items(
+    getter: Callable[[], Sequence[Message | QueuedUserMessage]] | None,
+    delivery: QueueDelivery,
+) -> list[QueuedUserMessage]:
+    """同步取出待注入消息，并为旧式裸消息补一个稳定的事件 ID。"""
     if getter is None:
         return []
-    return list(getter())
+    items: list[QueuedUserMessage] = []
+    for item in getter():
+        if isinstance(item, QueuedUserMessage):
+            items.append(item)
+        elif isinstance(item, UserMessage):
+            items.append(
+                QueuedUserMessage(
+                    id=f"{delivery}-{uuid4().hex[:12]}",
+                    delivery=delivery,
+                    message=item,
+                )
+            )
+        else:
+            raise TypeError(
+                f"pending {delivery} item must be UserMessage, "
+                f"got {type(item).__name__}"
+            )
+    return items
 
 
 def _build_registry(

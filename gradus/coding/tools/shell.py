@@ -141,6 +141,15 @@ class ShellTool:
         if arguments.get("run_in_background") is True:
             return await self._start_background(command)
 
+        if self.spec.name == "powershell":
+            # PowerShell otherwise returns the status of the final statement,
+            # so a trailing output/status expression can hide a failed native
+            # command. Preserve the last native exit code explicitly.
+            command = (
+                f"{command}\n"
+                "if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }"
+            )
+
         timeout = _timeout(arguments.get("timeout"))
 
         try:

@@ -42,6 +42,98 @@ class CompletionGateTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(await _finish(gate))
 
+    async def test_python_unittest_removes_gate(self):
+        gate = CompletionGate()
+        gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))
+        gate.observe(
+            "bash",
+            {"command": "python -m unittest discover -s tests -q"},
+            ToolResult("OK"),
+        )
+
+        self.assertIsNone(await _finish(gate))
+
+    async def test_powershell_output_pipeline_counts_as_verification(self):
+        gate = CompletionGate()
+        gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))
+        gate.observe(
+            "powershell",
+            {
+                "command": (
+                    "python -m pytest test_calc.py -q 2>&1 "
+                    "| Select-Object -Last 10"
+                )
+            },
+            ToolResult("2 passed"),
+        )
+
+        self.assertIsNone(await _finish(gate))
+
+    async def test_powershell_status_output_after_verification_counts(self):
+        gate = CompletionGate()
+        gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))
+        gate.observe(
+            "powershell",
+            {
+                "command": (
+                    "python -m pytest test_calc.py -q 2>&1 "
+                    '| Select-Object -Last 10; "EXIT=$LASTEXITCODE"'
+                )
+            },
+            ToolResult("2 passed\nEXIT=0"),
+        )
+
+        self.assertIsNone(await _finish(gate))
+
+    async def test_powershell_status_output_does_not_mask_failed_verification(self):
+        gate = CompletionGate()
+        gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))
+        gate.observe(
+            "powershell",
+            {
+                "command": (
+                    "python -m pytest test_calc.py -q 2>&1 "
+                    '| Select-Object -Last 10; "EXIT=$LASTEXITCODE"'
+                )
+            },
+            ToolResult("1 failed\nEXIT=7", is_error=True),
+        )
+
+        self.assertEqual(await _finish(gate), "continue")
+
+    async def test_bash_pipeline_without_pipefail_does_not_count(self):
+        gate = CompletionGate()
+        gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))
+        gate.observe(
+            "bash",
+            {"command": "pytest -q | tail -20"},
+            ToolResult("1 passed"),
+        )
+
+        self.assertEqual(await _finish(gate), "continue")
+
+    async def test_bash_pipeline_with_pipefail_counts_as_verification(self):
+        gate = CompletionGate()
+        gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))
+        gate.observe(
+            "bash",
+            {"command": "set -o pipefail; pytest -q | tail -20"},
+            ToolResult("1 passed"),
+        )
+
+        self.assertIsNone(await _finish(gate))
+
+    async def test_non_display_pipeline_does_not_count_as_verification(self):
+        gate = CompletionGate()
+        gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))
+        gate.observe(
+            "powershell",
+            {"command": "pytest -q | Remove-Item important.txt"},
+            ToolResult("removed"),
+        )
+
+        self.assertEqual(await _finish(gate), "continue")
+
     async def test_text_mentioning_pytest_does_not_count_as_verification(self):
         gate = CompletionGate()
         gate.observe("edit", {"path": "a.py"}, ToolResult("ok"))

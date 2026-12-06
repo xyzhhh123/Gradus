@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from gradus.agent.queues import PendingMessageQueue
+from gradus.agent.queues import PendingMessageQueue, QueueFullError
 from gradus.ai.types import UserMessage
 
 
@@ -16,7 +16,7 @@ class PendingMessageQueueTest(unittest.TestCase):
 
         self.assertEqual(len(queue), 2)
         self.assertEqual(
-            [message.content for message in queue.drain()],
+            [item.message.content for item in queue.drain()],
             ["a", "b"],
         )
         self.assertEqual(len(queue), 0)
@@ -28,11 +28,11 @@ class PendingMessageQueueTest(unittest.TestCase):
         queue.push(UserMessage("b"))
 
         self.assertEqual(
-            [message.content for message in queue.drain()],
+            [item.message.content for item in queue.drain()],
             ["a"],
         )
         self.assertEqual(
-            [message.content for message in queue.drain()],
+            [item.message.content for item in queue.drain()],
             ["b"],
         )
         self.assertEqual(queue.drain(), [])
@@ -49,6 +49,27 @@ class PendingMessageQueueTest(unittest.TestCase):
     def test_invalid_mode_raises(self):
         with self.assertRaises(ValueError):
             PendingMessageQueue("invalid")  # type: ignore[arg-type]
+
+    def test_items_have_ids_and_delivery(self):
+        queue = PendingMessageQueue()
+        first = queue.push(UserMessage("a"), id="steer-1", delivery="steer")
+        second = queue.push(
+            UserMessage("b"),
+            id="follow-1",
+            delivery="follow_up",
+        )
+
+        self.assertEqual(first.id, "steer-1")
+        self.assertEqual(first.delivery, "steer")
+        self.assertEqual(second.id, "follow-1")
+        self.assertEqual(second.delivery, "follow_up")
+
+    def test_queue_limit_is_enforced(self):
+        queue = PendingMessageQueue(max_size=1)
+        queue.push(UserMessage("a"))
+
+        with self.assertRaises(QueueFullError):
+            queue.push(UserMessage("b"))
 
 
 if __name__ == "__main__":

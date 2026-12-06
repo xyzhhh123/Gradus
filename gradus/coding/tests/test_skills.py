@@ -10,7 +10,7 @@ from unittest.mock import patch
 from gradus.ai.base import ModelSpec
 from gradus.coding import extensions, session
 from gradus.coding.config import Settings
-from gradus.coding.tools.skill import UseSkillTool
+from gradus.coding.tools.skill import UseSkillResourceTool, UseSkillTool
 
 
 def _settings() -> Settings:
@@ -154,6 +154,128 @@ class UseSkillToolTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("a", second.content)
         self.assertNotIn("continue with use_skill", second.content)
 
+    async def test_use_skill_continues_with_slash_arguments(self):
+        _write_skill(
+            self.root,
+            "long-args",
+            "long args",
+            "a" * extensions.BODY_LIMIT + " $ARGUMENTS",
+        )
+        skills = extensions.load(
+            self.root, project_dir=self.root, user_dir=self.root / "none"
+        ).skills
+        tool = UseSkillTool(lambda: skills, {})
+
+        first = await tool.execute(
+            "c1",
+            {"name": "long-args", "arguments": "parameter"},
+        )
+        second = await tool.execute(
+            "c2",
+            {
+                "name": "long-args",
+                "offset": extensions.BODY_LIMIT,
+                "arguments": "parameter",
+            },
+        )
+
+        self.assertIn('arguments="parameter"', first.content)
+        self.assertIn("parameter", second.content)
+        self.assertNotIn("$ARGUMENTS", second.content)
+
+    async def test_resource_tool_reads_only_inside_skill(self):
+        resource = self.skills[0].path.parent / "references" / "notes.md"
+        resource.parent.mkdir(parents=True)
+        resource.write_text("alpha beta", encoding="utf-8")
+        tool = UseSkillResourceTool(lambda: self.skills)
+
+        result = await tool.execute(
+            "c1",
+            {"name": "lint", "path": "references/notes.md"},
+        )
+
+        self.assertFalse(result.is_error)
+        self.assertIn("alpha beta", result.content)
+
+    async def test_resource_tool_accepts_matching_skill_uri(self):
+        resource = self.skills[0].path.parent / "references" / "uri.md"
+        resource.parent.mkdir(parents=True)
+        resource.write_text("uri resource", encoding="utf-8")
+        tool = UseSkillResourceTool(lambda: self.skills)
+
+        result = await tool.execute(
+            "c1",
+            {"name": "lint", "path": "skill://lint/references/uri.md"},
+        )
+        mismatch = await tool.execute(
+            "c2",
+            {"name": "lint", "path": "skill://other/references/uri.md"},
+        )
+
+        self.assertFalse(result.is_error)
+        self.assertIn("uri resource", result.content)
+        self.assertTrue(mismatch.is_error)
+
+    async def test_resource_tool_rejects_escape_absolute_and_unknown(self):
+        tool = UseSkillResourceTool(lambda: self.skills)
+
+        escaped = await tool.execute(
+            "c1",
+            {"name": "lint", "path": "../outside.txt"},
+        )
+        absolute = await tool.execute(
+            "c2",
+            {"name": "lint", "path": "C:/Windows/win.ini"},
+        )
+        unknown = await tool.execute(
+            "c3",
+            {"name": "nope", "path": "references/a.md"},
+        )
+
+        self.assertTrue(escaped.is_error)
+        self.assertTrue(absolute.is_error)
+        self.assertTrue(unknown.is_error)
+
+    async def test_resource_tool_honors_offset(self):
+        resource = self.skills[0].path.parent / "templates" / "plan.md"
+        resource.parent.mkdir(parents=True)
+        resource.write_text("x" * (extensions.RESOURCE_LIMIT + 10), encoding="utf-8")
+        tool = UseSkillResourceTool(lambda: self.skills)
+
+        first = await tool.execute(
+            "c1",
+            {"name": "lint", "path": "templates/plan.md"},
+        )
+        second = await tool.execute(
+            "c2",
+            {
+                "name": "lint",
+                "path": "templates/plan.md",
+                "offset": extensions.RESOURCE_LIMIT,
+            },
+        )
+
+        self.assertIn("continue with use_skill_resource", first.content)
+        self.assertIn("x" * 10, second.content)
+
+    async def test_resource_tool_rejects_symlink_escape(self):
+        outside = self.root / "outside.md"
+        outside.write_text("outside", encoding="utf-8")
+        link = self.skills[0].path.parent / "references" / "escape.md"
+        link.parent.mkdir(parents=True)
+        try:
+            link.symlink_to(outside)
+        except OSError:
+            self.skipTest("symlink creation is unavailable")
+        tool = UseSkillResourceTool(lambda: self.skills)
+
+        result = await tool.execute(
+            "c1",
+            {"name": "lint", "path": "references/escape.md"},
+        )
+
+        self.assertTrue(result.is_error)
+
 
 class SessionSkillsTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -180,6 +302,8 @@ class SessionSkillsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("call use_skill", one.system)
             self.assertIn("personal", one.system)
             self.assertIn("use_skill", [tool.spec.name for tool in one.tools])
+            self.assertIn("use_skill_resource", [tool.spec.name for tool in one.tools])
+            self.assertIn("skill-relative POSIX paths", one.system)
 
             tool = next(t for t in one.tools if t.spec.name == "use_skill")
             result = await tool.execute("c1", {"name": "personal"})
@@ -197,6 +321,50 @@ class SessionSkillsTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("do it this way", expanded)
             self.assertIn("参数", expanded)
             self.assertEqual(one.skills_used, {"personal": 1})
+        finally:
+            await one.aclose()
+
+    async def test_slash_long_skill_injects_one_chunk_only(self):
+        body = "start $ARGUMENTS\n" + "x" * (extensions.BODY_LIMIT + 50)
+        _write_skill(self.user, "long", "large manual skill", body)
+        one = await self._connect()
+        try:
+            expanded = one._expand("/skill:long parameter")
+
+            self.assertIn("start parameter", expanded)
+            self.assertIn("continue with use_skill", expanded)
+            self.assertIn('arguments="parameter"', expanded)
+            self.assertLess(expanded.count("x"), body.count("x"))
+            self.assertEqual(one.skills_used, {"long": 1})
+        finally:
+            await one.aclose()
+
+    async def test_slash_manual_skill_grants_continuation(self):
+        body = "x" * extensions.BODY_LIMIT + " $ARGUMENTS"
+        _write_skill(
+            self.user,
+            "manual-long",
+            "manual long skill",
+            body,
+            extra="disable-model-invocation: true\n",
+        )
+        one = await self._connect()
+        try:
+            expanded = one._expand("/skill:manual-long parameter")
+            self.assertIn("continue with use_skill", expanded)
+
+            tool = next(t for t in one.tools if t.spec.name == "use_skill")
+            result = await tool.execute(
+                "c1",
+                {
+                    "name": "manual-long",
+                    "offset": extensions.BODY_LIMIT,
+                    "arguments": "parameter",
+                },
+            )
+
+            self.assertFalse(result.is_error)
+            self.assertIn("parameter", result.content)
         finally:
             await one.aclose()
 
@@ -241,6 +409,25 @@ class ModelInvocationOptOutTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result.is_error)
         self.assertIn("/skill:deploy", result.content)
+
+    async def test_manual_grant_allows_body_and_resource_continuation(self):
+        skill = self.loaded.skill("deploy")
+        resource = skill.path.parent / "templates" / "plan.md"
+        resource.parent.mkdir(parents=True)
+        resource.write_text("manual resource", encoding="utf-8")
+        grants = {"deploy"}
+        body_tool = UseSkillTool(lambda: self.loaded.skills, {}, grants)
+        resource_tool = UseSkillResourceTool(lambda: self.loaded.skills, grants)
+
+        body = await body_tool.execute("c1", {"name": "deploy"})
+        resource_result = await resource_tool.execute(
+            "c2",
+            {"name": "deploy", "path": "templates/plan.md"},
+        )
+
+        self.assertFalse(body.is_error)
+        self.assertFalse(resource_result.is_error)
+        self.assertIn("manual resource", resource_result.content)
 
 
 if __name__ == "__main__":

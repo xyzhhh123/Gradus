@@ -7,6 +7,8 @@ export interface SessionsApi {
   getSnapshot(): SessionState
   subscribe(listener: () => void): () => void
   prompt(text: string): void
+  steer(text: string): void
+  followUp(text: string): void
   cancel(): void
   answer(id: string, ok: boolean): void
   createSession(workspace?: string): void
@@ -32,6 +34,8 @@ export const sessionsPlugin: Plugin = {
       getSnapshot: store.getSnapshot,
       subscribe: store.subscribe,
       prompt: text => ctx.connection.send({ type: 'session/prompt', text }),
+      steer: text => ctx.connection.send({ type: 'session/steer', text }),
+      followUp: text => ctx.connection.send({ type: 'session/follow_up', text }),
       cancel: () => ctx.connection.send({ type: 'session/cancel' }),
       answer: (id, ok) => {
         store.resolveConfirm(id)

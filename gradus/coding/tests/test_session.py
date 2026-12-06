@@ -122,6 +122,59 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             one.prompt("hi")
 
+    async def test_queue_messages_require_running_session(self):
+        one = await session.Session.connect(_settings())
+        try:
+            with self.assertRaises(session.SessionQueueError) as steer_error:
+                one.steer("change course")
+            self.assertEqual(steer_error.exception.kind, "not_running")
+
+            with self.assertRaises(session.SessionQueueError) as follow_error:
+                one.follow_up("do this later")
+            self.assertEqual(follow_error.exception.kind, "not_running")
+        finally:
+            await one.aclose()
+
+    async def test_queue_messages_return_agent_ids(self):
+        one = await session.Session.connect(_settings())
+        original = one._agent
+        one._agent = SimpleNamespace(
+            state="running",
+            steer=lambda text: f"steer:{text}",
+            follow_up=lambda text: f"follow:{text}",
+        )
+        try:
+            self.assertEqual(one.steer("fix it"), "steer:fix it")
+            self.assertEqual(one.follow_up("then test"), "follow:then test")
+        finally:
+            one._agent = original
+            await one.aclose()
+
+    async def test_queue_messages_validate_text_and_capacity(self):
+        one = await session.Session.connect(_settings())
+        original = one._agent
+
+        class FullAgent:
+            state = "running"
+
+            def steer(self, text: str) -> str:
+                from gradus.agent.queues import QueueFullError
+
+                raise QueueFullError("steer queue is full")
+
+        one._agent = FullAgent()
+        try:
+            with self.assertRaises(session.SessionQueueError) as invalid:
+                one.follow_up("   ")
+            self.assertEqual(invalid.exception.kind, "invalid_text")
+
+            with self.assertRaises(session.SessionQueueError) as full:
+                one.steer("more")
+            self.assertEqual(full.exception.kind, "queue_full")
+        finally:
+            one._agent = original
+            await one.aclose()
+
     async def test_system_prompt_contains_environment(self):
         text = session.build_system(
             "C:\\demo",
@@ -149,18 +202,17 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             )
             with patch.dict(os.environ, {"GRADUS_HOME": temp}):
                 services = build_memory_services(root, bootstrap_tokens=300)
-                services.store.create_note(
+                services.runtime.create_memory(
                     "notes/package-manager.md",
                     "# Package Manager\n\nUse `pnpm install` in this repository.\n",
                     note_id="package-manager",
                 )
-                services.index.rebuild(services.store)
                 one = await session.Session.connect(settings, workspace=root)
 
             try:
                 self.assertIn("## Active Memory Map", one.system)
                 self.assertIn("notes/package-manager.md", one.system)
-                self.assertIsNotNone(one.memory_store)
+                self.assertIsNotNone(one.memory_runtime)
                 self.assertIn("memory", {tool.spec.name for tool in one.tools})
                 self.assertIn("remember", {tool.spec.name for tool in one.tools})
             finally:
@@ -171,7 +223,7 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         one = await session.Session.connect(settings, system="custom")
         try:
             self.assertEqual(one.system, "custom")
-            self.assertIsNone(one.memory_store)
+            self.assertIsNone(one.memory_runtime)
             self.assertNotIn("memory", {tool.spec.name for tool in one.tools})
         finally:
             await one.aclose()
@@ -244,7 +296,9 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         text = session._compose_system(
             "base",
             tools,
-            SimpleNamespace(),
+            SimpleNamespace(
+                catalog_text=lambda: "- deferred_demo: deferred description"
+            ),
             (("issues", "issue tracker"),),
             (),
             (),
@@ -253,7 +307,9 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("codemode runs one Python script", text)
         self.assertIn("recall_history reads history", text)
         self.assertIn("Sub-agent orchestration is available", text)
-        self.assertIn("tool_search with a short query", text)
+        self.assertIn("Some tools are not loaded yet", text)
+        self.assertIn("Discoverable tools", text)
+        self.assertIn("deferred_demo: deferred description", text)
         self.assertIn("issues: issue tracker", text)
 
     async def test_workspace_defaults_to_cwd(self):

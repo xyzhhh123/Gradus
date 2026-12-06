@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from gradus.host.serve import Connection
 from gradus.host.wire import MEMORY_CAPABILITY
-from mneme import MemoryPriority, MemoryState
+from mneme import MemoryPriority, MemoryKind, MemoryState
 
 
 class FakeWebSocket:
@@ -66,6 +66,7 @@ class MemoryNoteCommandsTest(unittest.IsolatedAsyncioTestCase):
                 "type": "memory/create",
                 "name": "package-manager",
                 "body": "# Package Manager\n\nUse pnpm in this repository.",
+                "path": "topics/package-manager.md",
                 "priority": "pinned",
             }
         )
@@ -75,8 +76,12 @@ class MemoryNoteCommandsTest(unittest.IsolatedAsyncioTestCase):
         services = self.connection.memory_services()
         assert services is not None
         self.assertIs(
-            services.store.get("package-manager").priority_hint,
+            services.runtime.get("package-manager").priority_hint,
             MemoryPriority.PINNED,
+        )
+        self.assertIs(
+            services.runtime.get("package-manager").representation,
+            MemoryKind.TOPIC,
         )
 
         await self.connection.handle(
@@ -90,7 +95,7 @@ class MemoryNoteCommandsTest(unittest.IsolatedAsyncioTestCase):
         await self.connection.memory_task
         self.assertIn("memory/priority", self.frame_types())
         self.assertIs(
-            services.store.get("package-manager").priority_hint,
+            services.runtime.get("package-manager").priority_hint,
             MemoryPriority.USER_EXPLICIT,
         )
 
@@ -121,8 +126,20 @@ class MemoryNoteCommandsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.connection.memory_task)
         await self.connection.memory_task
         services = self.connection.memory_services()
-        record = services.store.get("package-manager")
+        record = services.runtime.get("package-manager")
         self.assertIsNotNone(record)
         assert record is not None
-        self.assertIs(record.state, MemoryState.DELETED)
-        self.assertEqual(len(self.connection.confirm.prompts), 3)
+        self.assertIs(record.state, MemoryState.ARCHIVED)
+
+        await self.connection.handle(
+            {"type": "memory/restore", "name": "package-manager"}
+        )
+        self.assertIsNotNone(self.connection.memory_task)
+        await self.connection.memory_task
+        services = self.connection.memory_services()
+        restored = services.runtime.get("package-manager")
+        self.assertIsNotNone(restored)
+        assert restored is not None
+        self.assertIs(restored.state, MemoryState.ACTIVE)
+        self.assertIn("memory/restored", self.frame_types())
+        self.assertEqual(len(self.connection.confirm.prompts), 4)

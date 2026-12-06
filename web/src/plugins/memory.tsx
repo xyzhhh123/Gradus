@@ -10,12 +10,13 @@ import {
 } from '../protocol/frames'
 import type { RootProps } from '../render/types'
 import {
+  ArchiveIcon,
   CheckIcon,
   MemoryIcon,
   PlusIcon,
   SearchIcon,
   SlidersIcon,
-  TrashIcon,
+  RestoreIcon,
 } from '../icons'
 
 interface MemoryStoreState {
@@ -38,6 +39,15 @@ interface MemoryApi {
   read(name: string): void
   create(fields: CreateFields): void
   archive(name: string): void
+  restore(name: string): void
+  resolveConflict(fields: {
+    id: string
+    resolution: string
+    supersede?: string
+    by?: string
+    dismiss?: boolean
+  }): void
+  retryRebuilds(derivedNoteId?: string): void
   verify(name: string): void
   setPriority(name: string, priority: 'normal' | 'pinned' | 'user_explicit'): void
   setCreating(creating: boolean): void
@@ -125,6 +135,9 @@ function createMemory(connection: ConnectionApi): MemoryApi {
         pending: false,
       })
     } else if (
+      frame.type === 'memory/restored' ||
+      frame.type === 'memory/conflict-resolved' ||
+      frame.type === 'memory/rebuild-retry' ||
       frame.type === 'memory/verified' ||
       frame.type === 'memory/priority'
     ) {
@@ -210,6 +223,21 @@ function createMemory(connection: ConnectionApi): MemoryApi {
       set({ pending: true, error: null })
       connection.send({ type: 'memory/archive', name })
     },
+    restore(name) {
+      set({ pending: true, error: null })
+      connection.send({ type: 'memory/restore', name })
+    },
+    resolveConflict(fields) {
+      set({ pending: true, error: null })
+      connection.send({ type: 'memory/conflict-resolve', ...fields })
+    },
+    retryRebuilds(derivedNoteId) {
+      set({ pending: true, error: null })
+      connection.send({
+        type: 'memory/rebuild-retry',
+        derivedNoteId,
+      })
+    },
     verify(name) {
       set({ pending: true, error: null })
       connection.send({ type: 'memory/verify', name })
@@ -293,6 +321,7 @@ function FactDetail({ detail, memory }: { detail: MemoryFactDetail; memory: Memo
       <p className="memory-description">{detail.description}</p>
       <div className="memory-badges">
         <span>{detail.type}</span>
+        <span>{detail.bucket}</span>
         <span>{detail.scope}</span>
         <span>{detail.activation}</span>
         <span>r{detail.revision}</span>
@@ -320,41 +349,68 @@ function FactDetail({ detail, memory }: { detail: MemoryFactDetail; memory: Memo
           ))}
         </div>
       )}
+      {detail.sources && detail.sources.length > 0 && (
+        <div className="memory-evidence">
+          <span>Sources</span>
+          {detail.sources.map(source => (
+            <code key={`${source.kind}:${source.locator}`}>
+              {source.kind}:{source.locator} · {source.status}
+              {source.checkedAt ? ` · ${source.checkedAt}` : ''}
+            </code>
+          ))}
+        </div>
+      )}
       <pre className="memory-body">{detail.body}</pre>
       <div className="memory-detail-actions">
-        <label className="memory-priority-select" title="Bootstrap priority">
-          <SlidersIcon />
-          <select
-            value={detail.priorityHint ?? 'normal'}
-            onChange={event =>
-              memory.setPriority(
-                detail.id,
-                event.target.value as 'normal' | 'pinned' | 'user_explicit',
-              )
-            }
+        {detail.freshness === 'archived' ? (
+          <button
+            type="button"
+            title="恢复这条记忆"
+            onClick={() => memory.restore(detail.id)}
           >
-            <option value="normal">normal</option>
-            <option value="pinned">pinned</option>
-            <option value="user_explicit">user_explicit</option>
-          </select>
-        </label>
-        <button
-          type="button"
-          title="确认这条记忆仍然有效"
-          onClick={() => memory.verify(detail.id)}
-        >
-          <CheckIcon />
-          验证
-        </button>
-        <button
-          type="button"
-          className="danger"
-          title="归档这条记忆"
-          onClick={() => memory.archive(detail.id)}
-        >
-          <TrashIcon />
-          归档
-        </button>
+            <RestoreIcon />
+            恢复
+          </button>
+        ) : (
+          <>
+            <label className="memory-priority-select" title="Bootstrap priority">
+              <SlidersIcon />
+              <select
+                value={detail.priorityHint ?? 'normal'}
+                onChange={event =>
+                  memory.setPriority(
+                    detail.id,
+                    event.target.value as
+                      | 'normal'
+                      | 'pinned'
+                      | 'user_explicit',
+                  )
+                }
+              >
+                <option value="normal">normal</option>
+                <option value="pinned">pinned</option>
+                <option value="user_explicit">user_explicit</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              title="确认这条记忆仍然有效"
+              onClick={() => memory.verify(detail.id)}
+            >
+              <CheckIcon />
+              验证
+            </button>
+            <button
+              type="button"
+              className="danger"
+              title="归档这条记忆"
+              onClick={() => memory.archive(detail.id)}
+            >
+              <ArchiveIcon />
+              归档
+            </button>
+          </>
+        )}
       </div>
     </section>
   )
@@ -571,17 +627,237 @@ function CreateMemoryForm({ memory, pending }: { memory: MemoryApi; pending: boo
   )
 }
 
+function DreamingStatus({
+  status,
+}: {
+  status: NonNullable<MemoryStatePayload['dreaming']>
+}) {
+  if (!status.enabled) return null
+  const counts = status.counts ?? {}
+  const pending = (counts.pending ?? 0) + (counts.repair ?? 0)
+  const running = (counts.running ?? 0) > 0 || status.busy
+  const failed = counts.failed ?? 0
+  const error = status.lastError || status.error || ''
+  const success = status.lastSuccessAt
+    ? new Date(status.lastSuccessAt * 1000).toLocaleString()
+    : ''
+  return (
+    <div className="memory-dreaming">
+      <span className={running ? 'memory-dreaming-dot active' : 'memory-dreaming-dot'} />
+      <strong>Dreaming</strong>
+      <span>{running ? '整理中' : pending > 0 ? `待处理 ${pending}` : '空闲'}</span>
+      {failed > 0 && <span className="memory-dreaming-failed">失败 {failed}</span>}
+      {status.provider && status.model && (
+        <code>{status.provider}/{status.model}</code>
+      )}
+      <span>{status.semanticEnabled ? 'semantic' : 'lex+graph'}</span>
+      {success && <span>上次成功 {success}</span>}
+      {error && (
+        <span className="memory-dreaming-error" title={error}>
+          {error}
+        </span>
+      )}
+    </div>
+  )
+}
+
+function MaintenanceStatus({
+  status,
+  memory,
+}: {
+  status: NonNullable<MemoryStatePayload['maintenance']>
+  memory: MemoryApi
+}) {
+  if (!status.enabled) return null
+  const last = status.lastCheck ?? {}
+  const staleNotes = last.staleNotes?.length ?? 0
+  const pendingDerivations = last.pendingDerivations ?? 0
+  const pendingRebuilds = last.pendingRebuilds ?? 0
+  const failedRebuilds = last.failedRebuilds ?? 0
+  const rebuilds = last.rebuilds ?? []
+  const errorSources = last.errorSources ?? 0
+  const error = status.lastError || last.error || ''
+  return (
+    <div className="memory-dreaming">
+      <span className={status.busy ? 'memory-dreaming-dot active' : 'memory-dreaming-dot'} />
+      <strong>维护</strong>
+      <span>{status.busy ? '检查中' : '空闲'}</span>
+      {staleNotes > 0 && (
+        <span className="memory-dreaming-failed">过期 {staleNotes}</span>
+      )}
+      {pendingDerivations > 0 && (
+        <span className="memory-dreaming-failed">
+          待重建 {pendingDerivations}
+        </span>
+      )}
+      {pendingRebuilds > 0 && (
+        <span className="memory-dreaming-failed">
+          重建队列 {pendingRebuilds}
+        </span>
+      )}
+      {failedRebuilds > 0 && (
+        <>
+          <span className="memory-dreaming-failed">
+            重建失败 {failedRebuilds}
+          </span>
+          <button
+            type="button"
+            onClick={() => memory.retryRebuilds()}
+          >
+            重试
+          </button>
+        </>
+      )}
+      {errorSources > 0 && (
+        <span className="memory-dreaming-failed">
+          检查错误 {errorSources}
+        </span>
+      )}
+      {error && (
+        <span className="memory-dreaming-error" title={error}>
+          {error}
+        </span>
+      )}
+      {rebuilds.length > 0 && (
+        <div className="memory-rebuild-list">
+          {rebuilds.map(rebuild => (
+            <div className="memory-rebuild-row" key={rebuild.derivedNoteId}>
+              <code>{rebuild.derivedNoteId}</code>
+              <span>{rebuild.status} · {rebuild.attempts} 次</span>
+              <span title={rebuild.lastError || rebuild.reason}>
+                {rebuild.lastError || rebuild.reason}
+              </span>
+              {rebuild.status === 'failed' && (
+                <button
+                  type="button"
+                  onClick={() => memory.retryRebuilds(rebuild.derivedNoteId)}
+                >
+                  重试
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ConflictList({
+  conflicts,
+  memory,
+}: {
+  conflicts: NonNullable<MemoryStatePayload['conflicts']>
+  memory: MemoryApi
+}) {
+  if (conflicts.length === 0) return null
+  return (
+    <div className="memory-conflicts">
+      {conflicts.map(conflict => (
+        <div className="memory-conflict" key={conflict.id}>
+          <div className="memory-conflict-head">
+            <strong>冲突</strong>
+            {(conflict.details.notes ?? []).map(note => (
+              <code key={note.note_id}>
+                {note.note_id} r{note.revision}
+                {note.evidence?.length
+                  ? ` · evidence ${note.evidence.length}`
+                  : ''}
+              </code>
+            ))}
+            {(conflict.details.notes ?? []).length === 0 &&
+              conflict.noteIds.map(noteId => (
+                <code key={noteId}>{noteId}</code>
+              ))}
+          </div>
+          <div>{conflict.reason}</div>
+          {conflict.history && conflict.history.length > 0 && (
+            <div className="memory-conflict-history">
+              {conflict.history.slice(-3).map(event => (
+                <code key={`${event.status}:${event.createdAt}`}>
+                  {event.status} · {event.actor}
+                  {event.resolution ? ` · ${event.resolution}` : ''}
+                </code>
+              ))}
+            </div>
+          )}
+          <div className="memory-conflict-actions">
+            <button
+              type="button"
+              onClick={() =>
+                memory.resolveConflict({
+                  id: conflict.id,
+                  resolution: '保留双方，等待后续处理',
+                })
+              }
+            >
+              保留双方
+            </button>
+            {conflict.noteIds.length === 2 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    memory.resolveConflict({
+                      id: conflict.id,
+                      resolution: `保留 ${conflict.noteIds[0]}`,
+                      supersede: conflict.noteIds[1],
+                      by: conflict.noteIds[0],
+                    })
+                  }
+                >
+                  保留 {conflict.noteIds[0]}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    memory.resolveConflict({
+                      id: conflict.id,
+                      resolution: `保留 ${conflict.noteIds[1]}`,
+                      supersede: conflict.noteIds[0],
+                      by: conflict.noteIds[1],
+                    })
+                  }
+                >
+                  保留 {conflict.noteIds[1]}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                memory.resolveConflict({
+                  id: conflict.id,
+                  resolution: '用户忽略冲突',
+                  dismiss: true,
+                })
+              }
+            >
+              忽略
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function MemoryPanel({ memory, state }: { memory: MemoryApi; state: RootProps['state'] }) {
   const local = useSyncExternalStore(memory.subscribe, memory.getState)
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState('')
   const [type, setType] = useState('')
+  const [showArchived, setShowArchived] = useState(false)
 
   if (!local.open || !state.capabilities.includes(CAPABILITY_MEMORY_MANAGE)) return null
 
   const facts = local.search
     ? local.search.hits
-    : (local.data?.facts ?? []).filter(
+    : (
+        showArchived
+          ? local.data?.archivedFacts ?? []
+          : local.data?.facts ?? []
+      ).filter(
         fact =>
           (!scope || fact.scope === scope) &&
           (!type || fact.type === type),
@@ -644,8 +920,33 @@ function MemoryPanel({ memory, state }: { memory: MemoryApi; state: RootProps['s
               <button type="button" onClick={memory.reload}>
                 刷新
               </button>
+              <button
+                type="button"
+                className={showArchived ? 'active' : ''}
+                onClick={() => {
+                  setShowArchived(value => !value)
+                  memory.reload()
+                }}
+              >
+                {showArchived ? '活动记忆' : '已归档'}
+              </button>
             </div>
 
+            {local.data?.dreaming && (
+              <DreamingStatus status={local.data.dreaming} />
+            )}
+            {local.data?.maintenance && (
+              <MaintenanceStatus
+                status={local.data.maintenance}
+                memory={memory}
+              />
+            )}
+            {local.data?.conflicts && (
+              <ConflictList
+                conflicts={local.data.conflicts}
+                memory={memory}
+              />
+            )}
             {local.data?.warnings.map(warning => (
               <div className="memory-warning" key={warning}>
                 {warning}

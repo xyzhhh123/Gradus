@@ -10,8 +10,8 @@
 两处偏离 Pi（见 `docs/design.md` §5.9）：
 
 1. 中文按 **2-gram** 切 + 小型双语同义词表——Pi 的分词器只认 `[a-z0-9]`；
-2. **零命中给出目录、`load` 按名加载**——检索猜不中时不该让模型以为「没有这个能力」。
-   目录只列名字与一句话，**不加载**；点名的才加载。
+2. **系统提示给初始目录、零命中再给索引、`load` 按名加载**——deferred 工具
+   初始最多展示 20 个名字与一句话；目录只列不加载，点名的才加载。
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from ...ai.base import ToolSpec
 from ..retrieval import bm25, tokenize
 
 DEFAULT_LIMIT = 8
+CATALOG_LIMIT = 20
 
 #: 零命中时最多列多少个工具。MCP 池子可能上百个，全列会把上下文撑爆。
 MAX_INDEX = 30
@@ -141,6 +142,20 @@ class ToolSearchTool:
         self._pending: list[AgentTool] = []
         self._pending_names: set[str] = set()
         self._stats: dict[str, dict[str, int]] = {}
+
+    def catalog_text(self, limit: int = CATALOG_LIMIT) -> str:
+        """Short discoverability index; never renders schemas or loads tools."""
+        shown = self._pool[: max(1, limit)]
+        lines = [
+            f"- {tool.spec.name}: {_first_line(tool.spec.description)}"
+            for tool in shown
+        ]
+        if len(self._pool) > len(shown):
+            lines.append(
+                f"- 还有 {len(self._pool) - len(shown)} 个未展示工具，"
+                "可用 tool_search(query=...) 搜索。"
+            )
+        return "\n".join(lines)
 
     async def execute(
         self,

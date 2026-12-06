@@ -45,6 +45,7 @@ import httpx
 from ..agent.agent import Agent, AgentState
 from ..agent.base import AgentTool, LoopConfig
 from ..agent.hooks import AgentHooks, NextTurnUpdate
+from ..agent.queues import QueueFullError
 from ..agent.types import AgentDone, AgentError, AgentEvent, ToolResult, TurnEnd
 from ..ai.base import expand_headers
 from ..ai.models import fetch_limits
@@ -107,23 +108,28 @@ from .mcp import (
     connect as connect_mcp,
     default_config_path,
     default_user_config_path,
+    is_extensions_trusted,
     is_trusted,
     load_servers,
     merge_servers,
+    remember_extensions_trust,
     remember_trust,
 )
 from mneme import (
-    BootstrapBuilder,
     BootstrapBudgetPolicy,
-    EvidenceIndex,
-    MemoryIndex,
-    MemoryStore,
+    MnemeRuntime,
     parse_memory_citations,
-    RetrievalService,
     strip_memory_citations,
-    UsageStore,
 )
-from .memory_context import MemoryServices, build_memory_services
+from .dreaming import DreamingWorker, acquire_dreaming_worker
+from .maintenance import MaintenanceWorker, acquire_maintenance_worker
+from .memory_context import (
+    DreamingProviderConfig,
+    DreamingResources,
+    MaintenanceResources,
+    MemoryServices,
+    build_memory_services,
+)
 from .permissions import (
     ApprovalMode,
     Confirm,
@@ -146,7 +152,7 @@ from .tools.multiagent import create_multiagent_tools
 from .selector import select_ids
 from .history import RecallError, read_ids, search, search_with_selector
 from .tools.recall_history import RecallHooks, RecallHistoryTool
-from .tools.skill import UseSkillTool
+from .tools.skill import UseSkillResourceTool, UseSkillTool
 from .tools.memory import create_memory_tools
 from .tools.spill import SpillStore
 from .tools.schedule import create_manage_schedules_tool, create_schedule_task_tool
@@ -282,6 +288,23 @@ class SessionError(ValueError):
     """会话文件无法读取或恢复。"""
 
 
+class SessionQueueError(SessionError):
+    """A steering/follow-up message cannot be queued."""
+
+    def __init__(
+        self,
+        kind: Literal[
+            "invalid_text",
+            "not_running",
+            "queue_full",
+            "session_closed",
+        ],
+        message: str,
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
 @dataclass(frozen=True)
 class SessionMeta:
     id: str
@@ -293,21 +316,25 @@ class SessionMeta:
 
 @dataclass(frozen=True)
 class MemoryRuntime:
-    store: MemoryStore | None
-    index: MemoryIndex | None
-    evidence_index: EvidenceIndex | None
-    retrieval: RetrievalService | None
-    bootstrap: BootstrapBuilder | None
-    usage: UsageStore | None
+    runtime: MnemeRuntime | None
     tools: tuple[AgentTool, ...]
     block: str
     warnings: tuple[str, ...]
+    dreaming: DreamingResources | None
+    maintenance: MaintenanceResources | None
 
 
 def _empty_memory_runtime(
     warnings: tuple[str, ...] = (),
 ) -> MemoryRuntime:
-    return MemoryRuntime(None, None, None, None, None, None, (), "", warnings)
+    return MemoryRuntime(
+        None,
+        (),
+        "",
+        warnings,
+        None,
+        None,
+    )
 
 
 def make_prepare_next_turn(search: ToolSearchTool):
@@ -418,6 +445,12 @@ def _tool_guidance(
             "entities first, request up to 20 facts when useful, then search bridge "
             "entities from the returned facts. Stop searching once the chain is supported."
         )
+    if "use_skill_resource" in names:
+        lines.append(
+            "- use_skill_resource reads a UTF-8 file inside an installed skill directory. "
+            "Use skill-relative POSIX paths such as references/notes.md; do not pass "
+            "the expanded host paths from ${CLAUDE_SKILL_DIR} to read_file."
+        )
     if "git_diff" in names:
         lines.append(
             "- After changing files, use git_diff status/stat/patch to inspect the "
@@ -431,10 +464,13 @@ def _tool_guidance(
         )
     if search_tool is not None:
         lines.append(
-            "- Some tools are available but not declared. Call tool_search with a short "
-            "query when the user mentions a system or capability that may come from a "
-            "deferred server."
+            "- Some tools are not loaded yet. Use tool_search(query=...) or load an "
+            "exact tool by name."
         )
+        catalog = search_tool.catalog_text()
+        if catalog:
+            lines.append("- Discoverable tools:")
+            lines.append(catalog)
         if deferred_servers:
             lines.append("- Deferred tool groups:")
             lines.extend(
@@ -480,6 +516,7 @@ def _build_tools(
     output_chars: int | None = None,
     spill_store: SpillStore | None = None,
     memory_tools: Sequence[AgentTool] = (),
+    manual_skill_grants: set[str] | None = None,
 ) -> tuple[
     tuple[AgentTool, ...], ToolSearchTool | None, tuple[tuple[str, str], ...], tuple[str, ...]
 ]:
@@ -546,9 +583,15 @@ def _build_tools(
         catalog.add(recall)
     catalog.add_all(memory_tools)
     if skills:
+        grants = manual_skill_grants if manual_skill_grants is not None else set()
         catalog.add(
-            UseSkillTool(lambda: skills, skill_usage if skill_usage is not None else {})
+            UseSkillTool(
+                lambda: skills,
+                skill_usage if skill_usage is not None else {},
+                grants,
+            )
         )
+        catalog.add(UseSkillResourceTool(lambda: skills, grants))
 
     # 只有 MCP 里的工具仍走 deferred：它们的数量和 schema 由外部服务器决定，
     # 全量声明会把上下文撑爆，而任务图/子 agent/调度这些本仓库自己的工具直接常驻。
@@ -882,13 +925,13 @@ def _build_memory_runtime(
         services: MemoryServices = build_memory_services(
             root,
             bootstrap_tokens=_memory_bootstrap_tokens(settings),
+            dreaming_config=_dreaming_provider_config(settings),
+            record_injection_snapshot=True,
         )
         tools = tuple(
             create_memory_tools(
-                services.store,
-                services.index,
-                services.retrieval,
-                services.usage,
+                services.runtime,
+                project_root=root,
                 mode=settings.memory_proactive,
                 confirm=confirm,
                 default_limit=settings.memory_search_limit,
@@ -896,18 +939,26 @@ def _build_memory_runtime(
                 default_read_chars=settings.memory_read_chars,
             )
         )
-    except (OSError, UnicodeError, ValueError) as exc:
+    except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
         return _empty_memory_runtime((f"memory unavailable: {exc}",))
     return MemoryRuntime(
-        services.store,
-        services.index,
-        services.evidence_index,
-        services.retrieval,
-        services.bootstrap,
-        services.usage,
+        services.runtime,
         tools,
         services.block,
-        (),
+        (
+            *(
+                (f"dreaming unavailable: {services.dreaming_error}",)
+                if services.dreaming_error
+                else ()
+            ),
+            *(
+                (f"source maintenance unavailable: {services.maintenance_error}",)
+                if services.maintenance_error
+                else ()
+            ),
+        ),
+        services.dreaming,
+        services.maintenance,
     )
 
 
@@ -927,6 +978,44 @@ def _memory_bootstrap_tokens(settings: Settings) -> int:
         )
         return policy.for_context(settings.spec.context_window)
     return 0
+
+
+def _dreaming_provider_config(
+    settings: Settings,
+) -> DreamingProviderConfig | None:
+    enabled = os.environ.get("GRADUS_DREAMING_ENABLED", "true").strip().casefold()
+    if enabled in {"0", "false", "off", "no"}:
+        return None
+    if settings.spec.provider == "fake":
+        return None
+    provider = (
+        os.environ.get("GRADUS_DREAMING_PROVIDER", "").strip()
+        or settings.spec.provider
+    )
+    model = (
+        os.environ.get("GRADUS_DREAMING_MODEL", "").strip()
+        or settings.spec.model
+    )
+    base_url = (
+        os.environ.get("GRADUS_DREAMING_BASE_URL", "").strip()
+        or settings.spec.base_url
+    )
+    api_key = (
+        os.environ.get("GRADUS_DREAMING_API_KEY", "").strip()
+        or settings.api_key
+    )
+    return DreamingProviderConfig(
+        provider=provider,
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        headers=settings.headers,
+        context_window=settings.spec.context_window,
+        max_output_tokens=max(
+            1,
+            min(4_096, settings.spec.max_output_tokens),
+        ),
+    )
 
 async def probe_limits(settings: Settings) -> Settings:
     """向端点要一次模型能力上限，拿得到就写回 `spec`（`probe_limits` 打开时用）。
@@ -1617,6 +1706,7 @@ class Session:
         compaction_slot: list[CompactionState | None] | None = None,
         recall_tool: RecallHistoryTool | None = None,
         skill_usage: dict[str, int] | None = None,
+        manual_skill_grants: set[str] | None = None,
         change_ledger: WorkspaceChangeLedger | None = None,
         overflow_slot: list[bool] | None = None,
         completion_gate: CompletionGate | None = None,
@@ -1673,17 +1763,17 @@ class Session:
         self._recall_tool = recall_tool
         #: 技能使用计数：`use_skill` 工具与 `/skill:` 展开都记在这里。
         self._skill_usage: dict[str, int] = skill_usage if skill_usage is not None else {}
+        self._manual_skill_grants: set[str] = (
+            manual_skill_grants if manual_skill_grants is not None else set()
+        )
         self._change_ledger = change_ledger
         self._completion_gate = completion_gate
         memory = memory or _empty_memory_runtime()
-        self._memory_store = memory.store
-        self._memory_index = memory.index
-        self._memory_evidence_index = memory.evidence_index
-        self._memory_retrieval = memory.retrieval
-        self._memory_bootstrap = memory.bootstrap
-        self._memory_usage = memory.usage
+        self._memory_runtime = memory.runtime
         self._memory_block_text = memory.block
         self._memory_warnings = memory.warnings
+        self._dreaming_worker: DreamingWorker | None = None
+        self._maintenance_worker: MaintenanceWorker | None = None
         self._memory_session_id = (
             self._log.meta.id
             if self._log is not None
@@ -1856,6 +1946,7 @@ class Session:
         loaded = extensions.load(root, project_enabled=use_extensions)
         #: 技能使用计数：`use_skill` 与 `/skill:` 都记在这里（不落盘，见 docs）。
         skill_usage: dict[str, int] = {}
+        manual_skill_grants: set[str] = set()
         ext_warnings.extend(loaded.warnings)
 
         if workspace_copy is not None:
@@ -1911,6 +2002,7 @@ class Session:
                 recall_tool,
                 skills=loaded.skills,
                 skill_usage=skill_usage,
+                manual_skill_grants=manual_skill_grants,
                 output_chars=settings.tool_output_chars,
                 spill_store=spill_store,
                 memory_tools=memory.tools,
@@ -1996,12 +2088,33 @@ class Session:
             compaction_slot=compaction_slot,
             recall_tool=recall_tool,
             skill_usage=skill_usage,
+            manual_skill_grants=manual_skill_grants,
             change_ledger=change_ledger,
             overflow_slot=overflow_slot,
             completion_gate=completion_gate,
             memory=memory,
             approval_mode=approval_mode,
         )
+        if memory.dreaming is not None:
+            try:
+                session._dreaming_worker = await acquire_dreaming_worker(
+                    memory.dreaming,
+                )
+            except Exception as exc:
+                session._memory_warnings = (
+                    *session._memory_warnings,
+                    f"dreaming worker unavailable: {exc}",
+                )
+        if memory.maintenance is not None:
+            try:
+                session._maintenance_worker = (
+                    await acquire_maintenance_worker(memory.maintenance)
+                )
+            except Exception as exc:
+                session._memory_warnings = (
+                    *session._memory_warnings,
+                    f"source maintenance worker unavailable: {exc}",
+                )
         # 工具在会话之前装配好，所以这里回填它要调用的人。
         recall_hooks.runner = session.recall
         return session
@@ -2079,24 +2192,33 @@ class Session:
         return self._context_files
 
     @property
-    def memory_store(self) -> MemoryStore | None:
-        """Persistent memory store for this workspace; None when disabled."""
-        return self._memory_store
-
-    @property
-    def memory_index(self) -> MemoryIndex | None:
-        """Structural memory index for this workspace."""
-        return self._memory_index
-
-    @property
-    def memory_retrieval(self) -> RetrievalService | None:
-        """Lexical retrieval service over memory and evidence."""
-        return self._memory_retrieval
+    def memory_runtime(self) -> MnemeRuntime | None:
+        """Harness-neutral memory Runtime; None when memory is disabled."""
+        return self._memory_runtime
 
     @property
     def memory_warnings(self) -> tuple[str, ...]:
         """Unreadable or unavailable memory diagnostics."""
         return self._memory_warnings
+
+    @property
+    def dreaming_status(self) -> dict[str, object]:
+        """Background Dreaming queue and worker state."""
+
+        worker = self._dreaming_worker
+        return {"enabled": False} if worker is None else worker.status()
+
+    @property
+    def maintenance_status(self) -> dict[str, object]:
+        """Independent source-maintenance worker state."""
+
+        worker = self._maintenance_worker
+        return {"enabled": False} if worker is None else worker.status()
+
+    def notify_maintenance(self) -> None:
+        worker = self._maintenance_worker
+        if worker is not None:
+            worker.notify()
 
     @property
     def sandbox_warning(self) -> str | None:
@@ -2244,6 +2366,38 @@ class Session:
         if self._closed:
             raise RuntimeError("session is closed")
         return self._run(self._expand(text))
+
+    def steer(self, text: str) -> str:
+        """Queue a correction for the active run and return its queue ID."""
+        return self._enqueue_user_message("steer", text)
+
+    def follow_up(self, text: str) -> str:
+        """Queue work after the active run would otherwise stop."""
+        return self._enqueue_user_message("follow_up", text)
+
+    def _enqueue_user_message(
+        self,
+        delivery: Literal["steer", "follow_up"],
+        text: str,
+    ) -> str:
+        if self._closed:
+            raise SessionQueueError("session_closed", "session is closed")
+        value = text.strip()
+        if not value:
+            raise SessionQueueError("invalid_text", "message text cannot be empty")
+        if self.state != "running":
+            raise SessionQueueError(
+                "not_running",
+                "cannot queue a message: session is not running",
+            )
+        try:
+            if delivery == "steer":
+                return self._agent.steer(value)
+            return self._agent.follow_up(value)
+        except QueueFullError as exc:
+            raise SessionQueueError("queue_full", str(exc)) from exc
+        except RuntimeError as exc:
+            raise SessionQueueError("not_running", str(exc)) from exc
 
     def take_due(self, moment: datetime | None = None) -> tuple[ScheduledJob, ...]:
         """取出这一分钟到点的定时任务，并标记为待交付。
@@ -2415,6 +2569,7 @@ class Session:
         if text.startswith("/skill:"):
             name = text[len("/skill:") :].partition(" ")[0].strip()
             if name:
+                self._manual_skill_grants.add(name)
                 self._skill_usage[name] = self._skill_usage.get(name, 0) + 1
         return expanded
 
@@ -2522,9 +2677,9 @@ class Session:
                         if isinstance(block, TextBlock)
                     )
                     citations = parse_memory_citations(citation_text)
-                    if citations and self._memory_usage is not None:
+                    if citations and self._memory_runtime is not None:
                         await asyncio.to_thread(
-                            self._memory_usage.record_citations,
+                            self._memory_runtime.record_citations,
                             citations,
                             source_id=f"session:{self._memory_session_id}:turn",
                         )
@@ -2571,7 +2726,7 @@ class Session:
         kind: str,
         payload: object,
     ) -> None:
-        if self._memory_store is None:
+        if self._memory_runtime is None:
             return
         try:
             content = json.dumps(
@@ -2581,7 +2736,7 @@ class Session:
                 separators=(",", ":"),
             )
             await asyncio.to_thread(
-                self._memory_store.append_evidence,
+                self._memory_runtime.append_evidence,
                 self._memory_session_id,
                 content,
                 kind=kind,
@@ -2590,17 +2745,13 @@ class Session:
             return
 
     async def _index_memory_evidence(self) -> None:
-        if self._memory_evidence_index is None:
+        if self._memory_runtime is None:
             return
         try:
             await asyncio.to_thread(
-                self._memory_evidence_index.rebuild_session,
+                self._memory_runtime.index_evidence_session,
                 self._memory_session_id,
             )
-            if self._memory_retrieval is not None:
-                semantic_index = self._memory_retrieval.semantic_index
-                if semantic_index is not None:
-                    semantic_index.schedule_prebuild()
         except (OSError, UnicodeError, ValueError):
             return
 
@@ -2672,10 +2823,8 @@ class Session:
         memory_tools = (
             tuple(
                 create_memory_tools(
-                    self._memory_store,
-                    self._memory_index,
-                    self._memory_retrieval,
-                    self._memory_usage,
+                    self._memory_runtime,
+                    project_root=self._workspace,
                     mode=self._settings.memory_proactive,
                     confirm=self._confirm,
                     default_limit=self._settings.memory_search_limit,
@@ -2684,10 +2833,7 @@ class Session:
                 )
             )
             if (
-                self._memory_store is not None
-                and self._memory_index is not None
-                and self._memory_retrieval is not None
-                and self._memory_usage is not None
+                self._memory_runtime is not None
             )
             else ()
         )
@@ -2706,6 +2852,7 @@ class Session:
             recall=self._recall_tool,
             skills=self._extensions.skills,
             skill_usage=self._skill_usage,
+            manual_skill_grants=self._manual_skill_grants,
             output_chars=self._settings.tool_output_chars,
             memory_tools=memory_tools,
         )
@@ -3000,15 +3147,36 @@ class Session:
                 "extensions are not trusted; restart Gradus to confirm them",
             )
             return warnings
+        if project_dir.is_dir() and not is_extensions_trusted(self._workspace):
+            if self._confirm is None:
+                warnings = (
+                    "project extensions or MCP config changed; restart Gradus to "
+                    "confirm the new contents",
+                )
+                return warnings
+            if not await self._confirm(
+                "项目扩展或 MCP 配置内容已变化，允许重新加载并执行吗？"
+            ):
+                self._trusted = False
+                warnings = (
+                    "project extension content changed and was not re-approved",
+                )
+                return warnings
+            if not remember_extensions_trust(self._workspace):
+                self._trusted = False
+                warnings = (
+                    "project extension trust record is missing or incomplete; "
+                    "restart Gradus to confirm it",
+                )
+                return warnings
 
+        self._manual_skill_grants.clear()
         loaded = extensions.load(self._workspace, project_enabled=self._trusted)
         memory_tools = (
             tuple(
                 create_memory_tools(
-                    self._memory_store,
-                    self._memory_index,
-                    self._memory_retrieval,
-                    self._memory_usage,
+                    self._memory_runtime,
+                    project_root=self._workspace,
                     mode=self._settings.memory_proactive,
                     confirm=self._confirm,
                     default_limit=self._settings.memory_search_limit,
@@ -3017,10 +3185,7 @@ class Session:
                 )
             )
             if (
-                self._memory_store is not None
-                and self._memory_index is not None
-                and self._memory_retrieval is not None
-                and self._memory_usage is not None
+                self._memory_runtime is not None
             )
             else ()
         )
@@ -3037,6 +3202,9 @@ class Session:
             self._tasks,
             self._team_getter,
             recall=self._recall_tool,
+            skills=loaded.skills,
+            skill_usage=self._skill_usage,
+            manual_skill_grants=self._manual_skill_grants,
             output_chars=self._settings.tool_output_chars,
             memory_tools=memory_tools,
         )
@@ -3195,8 +3363,38 @@ class Session:
         if self._closed:
             return
         self._closed = True
+        worker = self._dreaming_worker
+        if worker is not None:
+            try:
+                await worker.seal_session(self._memory_session_id)
+            except Exception as exc:
+                self._memory_warnings = (
+                    *self._memory_warnings,
+                    f"dreaming seal failed: {exc}",
+                )
+            finally:
+                worker.release()
+                self._dreaming_worker = None
+        maintenance_worker = getattr(self, "_maintenance_worker", None)
+        if maintenance_worker is not None:
+            maintenance_worker.notify()
+            maintenance_worker.release()
+            if (
+                maintenance_worker.references == 0
+                and maintenance_worker.task is not None
+            ):
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(maintenance_worker.task),
+                        timeout=2,
+                    )
+                except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                    pass
+            self._maintenance_worker = None
         if self._background is not None:
             await self._background.aclose()
+        if self._memory_runtime is not None:
+            await self._memory_runtime.close()
         await self._agent.aclose()
         if self._mcp is not None:
             await self._mcp.aclose()

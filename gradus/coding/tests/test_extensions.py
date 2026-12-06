@@ -5,7 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from gradus.ai.base import ModelSpec
 from gradus.coding import extensions, session
@@ -171,7 +171,11 @@ class ExtensionTest(unittest.TestCase):
     def test_skill_command_uses_body(self):
         self._skill("lint", "check style", "run the linter")
 
-        self.assertEqual(self._load().expand("/skill:lint"), "run the linter")
+        expanded = self._load().expand("/skill:lint")
+
+        self.assertIn('<skill name="lint">', expanded)
+        self.assertIn("run the linter", expanded)
+        self.assertIn("</skill>", expanded)
 
     def test_skill_requires_description(self):
         path = self.folder / "skills" / "bad" / "SKILL.md"
@@ -188,6 +192,18 @@ class ExtensionTest(unittest.TestCase):
 
         self.assertEqual(self._load().skill("lint").body(), "run the linter")
 
+    def test_skill_body_is_pinned_at_load_time(self):
+        self._skill("lint", "check style", "first body")
+        skill = self._load().skill("lint")
+
+        skill.path.write_text(
+            "---\nname: lint\ndescription: check style\n---\n\nsecond body\n",
+            encoding="utf-8",
+        )
+
+        self.assertIn("first body", skill.body())
+        self.assertNotIn("second body", skill.body())
+
     def test_skill_body_expands_bundled_asset_root(self):
         self._skill(
             "planner",
@@ -198,11 +214,9 @@ class ExtensionTest(unittest.TestCase):
         skill = self._load().skill("planner")
         body = skill.body()
 
-        self.assertIn(
-            f"{skill.path.parent.resolve().as_posix()}/templates/task_plan.md",
-            body,
-        )
+        self.assertIn("skill://planner/templates/task_plan.md", body)
         self.assertNotIn("${CLAUDE_PLUGIN_ROOT}", body)
+        self.assertNotIn(str(skill.path.parent.resolve()), body)
 
     def test_skills_section_lists_name_and_description_without_path(self):
         self._skill("lint", "check style", "run the linter")
@@ -224,6 +238,33 @@ class ExtensionTest(unittest.TestCase):
 
         self.assertIn("…", line)
         self.assertLess(len(line), extensions.INDEX_DESCRIPTION_LIMIT + 60)
+
+    def test_skill_index_respects_total_budget_and_reports_omitted(self):
+        skills = [
+            extensions.Skill(
+                f"skill_{index}",
+                "x" * extensions.INDEX_DESCRIPTION_LIMIT,
+                Path("SKILL.md"),
+            )
+            for index in range(100)
+        ]
+
+        text = extensions.skills_section(skills)
+
+        self.assertLessEqual(len(text), extensions.SKILL_INDEX_CHAR_BUDGET)
+        self.assertIn("还有", text)
+        self.assertIn("技能未展示", text)
+
+    def test_small_skill_index_is_not_truncated(self):
+        skills = [
+            extensions.Skill(f"skill_{index}", "short", Path("SKILL.md"))
+            for index in range(5)
+        ]
+
+        text = extensions.skills_section(skills)
+
+        self.assertEqual(text.count("\n- "), 5)
+        self.assertNotIn("还有", text)
 
     def test_skill_description_has_a_hard_limit(self):
         self._skill("long", "x" * (extensions.DESCRIPTION_LIMIT + 1), "body")
@@ -342,7 +383,10 @@ class SessionExtensionTest(unittest.IsolatedAsyncioTestCase):
             TOOL_TEMPLATE.format(name="echo", description="echo"), encoding="utf-8"
         )
 
-        with patch.object(session, "is_trusted", lambda root: True):
+        with (
+            patch.object(session, "is_trusted", lambda root: True),
+            patch.object(session, "is_extensions_trusted", lambda root: True),
+        ):
             one = await session.Session.connect(_settings(), workspace=self.workspace)
         try:
             self.assertEqual([item.name for item in one.commands], ["review"])
@@ -371,29 +415,37 @@ class SessionExtensionTest(unittest.IsolatedAsyncioTestCase):
             await one.aclose()
 
     async def test_reload_picks_up_new_files(self):
-        with patch.object(session, "is_trusted", lambda root: True):
+        with (
+            patch.object(session, "is_trusted", lambda root: True),
+            patch.object(session, "is_extensions_trusted", lambda root: True),
+        ):
             one = await session.Session.connect(_settings(), workspace=self.workspace)
-        try:
-            command = self.folder / "commands" / "later.md"
-            command.parent.mkdir()
-            command.write_text("new body", encoding="utf-8")
-            skill = self.folder / "skills" / "docs" / "SKILL.md"
-            skill.parent.mkdir(parents=True)
-            skill.write_text("---\ndescription: write docs\n---\nbody", encoding="utf-8")
-            tool_file = self.folder / "tools" / "echo.py"
-            tool_file.parent.mkdir()
-            tool_file.write_text(
-                TOOL_TEMPLATE.format(name="echo", description="echo"), encoding="utf-8"
-            )
+            try:
+                command = self.folder / "commands" / "later.md"
+                command.parent.mkdir()
+                command.write_text("new body", encoding="utf-8")
+                skill = self.folder / "skills" / "docs" / "SKILL.md"
+                skill.parent.mkdir(parents=True)
+                skill.write_text("---\ndescription: write docs\n---\nbody", encoding="utf-8")
+                tool_file = self.folder / "tools" / "echo.py"
+                tool_file.parent.mkdir()
+                tool_file.write_text(
+                    TOOL_TEMPLATE.format(name="echo", description="echo"), encoding="utf-8"
+                )
 
-            await one.reload()
+                await one.reload()
 
-            self.assertEqual([item.name for item in one.commands], ["later"])
-            self.assertEqual([item.name for item in one.skills], ["docs"])
-            self.assertIn("write docs", one.system)
-            self.assertIn("echo", [tool.spec.name for tool in one.tools])
-        finally:
-            await one.aclose()
+                self.assertEqual([item.name for item in one.commands], ["later"])
+                self.assertEqual([item.name for item in one.skills], ["docs"])
+                self.assertIn("write docs", one.system)
+                self.assertIn("echo", [tool.spec.name for tool in one.tools])
+                self.assertIn("use_skill", [tool.spec.name for tool in one.tools])
+                self.assertIn(
+                    "use_skill_resource",
+                    [tool.spec.name for tool in one.tools],
+                )
+            finally:
+                await one.aclose()
 
     async def test_reload_without_trust_only_warns(self):
         with patch.object(session, "is_trusted", lambda root: False):
@@ -409,6 +461,34 @@ class SessionExtensionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(one.commands, ())
         finally:
             await one.aclose()
+
+    async def test_reload_reconfirms_changed_project_content(self):
+        confirm = AsyncMock(return_value=True)
+        with (
+            patch.object(session, "is_trusted", lambda root: True),
+            patch.object(session, "is_extensions_trusted", lambda root: False),
+            patch.object(session, "remember_extensions_trust", return_value=True) as remember,
+        ):
+            one = await session.Session.connect(
+                _settings(),
+                workspace=self.workspace,
+                confirm=confirm,
+            )
+            try:
+                skill = self.folder / "skills" / "new" / "SKILL.md"
+                skill.parent.mkdir(parents=True)
+                skill.write_text(
+                    "---\ndescription: changed\n---\nbody",
+                    encoding="utf-8",
+                )
+
+                await one.reload()
+
+                confirm.assert_awaited_once()
+                remember.assert_called_once_with(self.workspace.resolve())
+                self.assertIn("changed", one.system)
+            finally:
+                await one.aclose()
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ export const rendererPlugin: Plugin = {
 
     const actions: SessionActions = {
       prompt: text => ctx.sessions.prompt(text),
+      steer: text => ctx.sessions.steer(text),
+      followUp: text => ctx.sessions.followUp(text),
       cancel: () => ctx.sessions.cancel(),
       answer: (id, ok) => ctx.sessions.answer(id, ok),
       createSession: workspace => ctx.sessions.createSession(workspace),

@@ -5,6 +5,8 @@ import type { SessionState } from '../model/state'
 /** 用户动作。组件拿到的是回调，不是服务对象。 */
 export interface SessionActions {
   prompt(text: string): void
+  steer(text: string): void
+  followUp(text: string): void
   cancel(): void
   answer(id: string, ok: boolean): void
   /** 新建会话；不给工作区时沿用当前的。 */

@@ -25,6 +25,7 @@
 Python 3.13 とモデルが必要です — `.env` に 3 行。手順は[クイックスタート](#-クイックスタート)にあります。
 
 ```bash
+git clone https://github.com/xyzhhh123/Mneme.git
 git clone https://github.com/xyzhhh123/Gradus.git
 cd Gradus && uv sync
 uv run gradus
@@ -41,7 +42,7 @@ uv run gradus
 ## ✨ 機能
 
 - 🔌 **4 つのモデルプロトコル、1 つの内部表現** — Anthropic Messages、OpenAI Chat Completions、OpenAI Responses、Gemini を、1 つのメッセージモデルと 12 個のストリーミングイベントに還元します。Gemini は公式フォーマットに沿って実装していますが、**テスト中**です（実際のエンドポイントでは未検証）。
-- 🔁 **制御可能なツールループ** — 単一の非同期ループ、9 個のフック、8 個の実行レベルイベント、並列ツール実行、`steer` / `follow_up`、キャンセル、リトライ。
+- 🔁 **制御可能なツールループ** — 単一の非同期ループ、9 個のフック、9 個の実行レベルイベント、並列ツール実行、`steer` / `follow_up`、キャンセル、リトライ。
 - 🛡️ **サンドボックス実行** — Windows で管理者権限不要の `restricted`、ほかに `appcontainer`（非推奨）、`docker`、`local`。[サンドボックス](#-サンドボックス)を参照。
 - 👥 **エージェントは 1 つだけではない** — マルチエージェントチーム、バックグラウンドタスク、スケジュール実行、トランスクリプトの recall が、`coding` 層のツールとして同梱されています。
 - 🧩 **MCP と拡張** — プロジェクト単位の MCP サーバー（明示的な信頼 + OAuth）、さらに `.gradus/` から読み込む Python ツール、スラッシュコマンド、`SKILL.md` スキル。
@@ -59,7 +60,7 @@ uv sync
 リポジトリを残したくない場合は、ツールとしてインストールできます：
 
 ```bash
-uv tool install git+https://github.com/xyzhhh123/Gradus
+uv tool install --no-sources git+https://github.com/xyzhhh123/Gradus
 ```
 
 以降の例は `uv run gradus` を `gradus` に読み替えてください。
@@ -103,14 +104,16 @@ uv run gradus-serve --port 8765 --token dev
 
 ### 🧠 永続メモリ
 
-Gradus は独立してインストールされる **[Mneme](https://github.com/xyzhhh123/Mneme)** パッケージで長期記憶を利用します。`uv sync` が固定リビジョンを導入し、メモリは既定で無効です。workspace の `.env` で有効化します：
+Gradus は独立して保守される **[Mneme](https://github.com/xyzhhh123/Mneme)** パッケージで長期記憶を利用します。ソース開発では `uv sync` が隣接する `../Mneme` を editable で導入し、Git／パッケージインストールではプロジェクトメタデータの Mneme Git 依存を使います。メモリは既定で無効です。workspace の `.env` で有効化します：
 
 ```ini
 GRADUS_MEMORY=true
 GRADUS_MEMORY_PROACTIVE=ask
 ```
 
-`gradus` と `gradus-serve` に `memory` / `remember` / `forget` ツールと Web のメモリパネルが追加されます。データは既定で `~/.gradus/memory/` に保存され、`MNEME_HOME` で変更できます。管理コマンドは `uv run gradus-memory --help` を参照してください。
+`gradus` と `gradus-serve` に `memory` / `memory_help` / `remember` / `memory_promote` / `forget` と Web のメモリパネルが追加されます。`GradusScopeResolver` が project/thread/benchmark scope を選択し、モデルは scope を選択できません。セッション終了後、バックグラウンド Dreaming worker が note、playbook、topic、wiki を生成します。データは既定で `~/.gradus/memory/` に保存され、`MNEME_HOME` で変更できます。管理コマンドは `uv run gradus-memory --help` を参照してください。
+
+Dreaming の scope クラスタリングは embedding ベクトル近傍を優先し、未設定またはセマンティック検索失敗時はタイトル／本文の語一致と Markdown graph 近傍へフォールバックします。
 
 ### 🧪 テストを実行する
 
@@ -118,7 +121,7 @@ GRADUS_MEMORY_PROACTIVE=ask
 uv run pytest -q
 ```
 
-オフラインで 1111 件が約 70 秒で通過します。別に 15 件の実機チェックが既定でスキップされます。サンドボックス契約は `GRADUS_SANDBOX_LIVE=1`、コンテナテストは `GRADUS_DOCKER_LIVE=1` が必要です。
+オフラインのフルスイートは約 1 分で完了します。別に 15 件の実機チェックが既定でスキップされます。サンドボックス契約は `GRADUS_SANDBOX_LIVE=1`、コンテナテストは `GRADUS_DOCKER_LIVE=1` が必要です。
 
 ## 🔒 サンドボックス
 
@@ -220,7 +223,7 @@ Gradus/
 └── web/      # ブラウザ用バンドル
 ```
 
-Python 3.13 · 実行時依存：`httpx`、`httpx2`、`jsonschema`、`mcp`、外部 `mneme` Git パッケージ · `uv` で管理。
+Python 3.13 · 実行時依存：`httpx`、`httpx2`、`jsonschema`、`mcp`、隣接する `Mneme` 開発プロジェクト（公開インストールでは Git パッケージ）· `uv` で管理。
 
 ## 📚 ドキュメント
 

@@ -25,6 +25,7 @@
 Necesitas Python 3.13 y un modelo (tres líneas en `.env`). Todos los pasos en [Inicio rápido](#-inicio-rápido).
 
 ```bash
+git clone https://github.com/xyzhhh123/Mneme.git
 git clone https://github.com/xyzhhh123/Gradus.git
 cd Gradus && uv sync
 uv run gradus
@@ -41,7 +42,7 @@ Tres afirmaciones que lo separan del arnés de agentes habitual.
 ## ✨ Características
 
 - 🔌 **Cuatro protocolos de modelo, una forma interna** — Anthropic Messages, OpenAI Chat Completions, OpenAI Responses y Gemini se reducen a un modelo de mensajes y 12 eventos de streaming. Gemini sigue el formato documentado y está todavía **en pruebas** (sin endpoint real verificado).
-- 🔁 **Un bucle de herramientas con control real** — un bucle asíncrono, 9 hooks, 8 eventos de nivel de ejecución, herramientas en paralelo, `steer` / `follow_up`, cancelación y reintentos.
+- 🔁 **Un bucle de herramientas con control real** — un bucle asíncrono, 9 hooks, 9 eventos de nivel de ejecución, herramientas en paralelo, `steer` / `follow_up`, cancelación y reintentos.
 - 🛡️ **Ejecución en sandbox** — `restricted` en Windows sin derechos de administrador, además de `appcontainer` (obsoleto), `docker` y `local`. Ver [El sandbox](#-el-sandbox).
 - 👥 **Más de un agente** — equipos multiagente, tareas en segundo plano, tareas programadas y recuperación de transcripciones se incluyen como herramientas en la capa `coding`.
 - 🧩 **MCP y extensiones** — servidores MCP por proyecto con confianza explícita y OAuth, además de herramientas Python, comandos de barra y skills `SKILL.md` cargadas desde `.gradus/`.
@@ -59,7 +60,7 @@ uv sync
 O instálalo como herramienta si prefieres no mantener un clon del repositorio:
 
 ```bash
-uv tool install git+https://github.com/xyzhhh123/Gradus
+uv tool install --no-sources git+https://github.com/xyzhhh123/Gradus
 ```
 
 Los ejemplos siguientes se ejecutan entonces como `gradus` en lugar de `uv run gradus`.
@@ -103,14 +104,16 @@ Imprime la dirección con el token incluido. Compilar el bundle, el proxy de des
 
 ### 🧠 Memoria persistente
 
-Gradus usa memoria duradera mediante el paquete **[Mneme](https://github.com/xyzhhh123/Mneme)**, instalado de forma independiente. `uv sync` instala una revisión fijada y la memoria está desactivada por defecto. Actívala en el `.env` del workspace:
+Gradus usa memoria duradera mediante el paquete **[Mneme](https://github.com/xyzhhh123/Mneme)**, mantenido de forma independiente. Para desarrollo desde código, `uv sync` instala como editable el checkout hermano `../Mneme`; las instalaciones Git/paquete usan la dependencia Git declarada en los metadatos. La memoria está desactivada por defecto. Actívala en el `.env` del workspace:
 
 ```ini
 GRADUS_MEMORY=true
 GRADUS_MEMORY_PROACTIVE=ask
 ```
 
-`gradus` y `gradus-serve` exponen entonces las herramientas `memory` / `remember` / `forget` y el panel de memoria Web. Los datos se guardan por defecto en `~/.gradus/memory/`; define `MNEME_HOME` para usar otro directorio. Ejecuta `uv run gradus-memory --help` para ver los comandos de gestión.
+`gradus` y `gradus-serve` exponen `memory` / `memory_help` / `remember` / `memory_promote` / `forget` y el panel de memoria Web. `GradusScopeResolver` posee la selección de scope project/thread/benchmark; el modelo no puede elegir scope. Al cerrar una sesión, el worker Dreaming en segundo plano crea páginas note, playbook, topic y wiki. Los datos se guardan por defecto en `~/.gradus/memory/`; define `MNEME_HOME` para usar otro directorio. Ejecuta `uv run gradus-memory --help` para ver los comandos de gestión.
+
+El clustering de scope de Dreaming prefiere vecinos por embedding; si no hay embeddings o falla la búsqueda semántica, vuelve automáticamente a coincidencia de términos en título/cuerpo y vecinos del graph Markdown.
 
 ### 🧪 Ejecutar las pruebas
 
@@ -118,7 +121,7 @@ GRADUS_MEMORY_PROACTIVE=ask
 uv run pytest -q
 ```
 
-1111 pruebas pasan en línea, en unos 70 segundos. Otras 15 son comprobaciones en vivo que se omiten por defecto: los contratos de sandbox necesitan `GRADUS_SANDBOX_LIVE=1` y las pruebas de contenedor `GRADUS_DOCKER_LIVE=1`.
+La suite offline completa tarda alrededor de un minuto. Otras 15 son comprobaciones en vivo que se omiten por defecto: los contratos de sandbox necesitan `GRADUS_SANDBOX_LIVE=1` y las pruebas de contenedor `GRADUS_DOCKER_LIVE=1`.
 
 ## 🔒 El sandbox
 
@@ -220,7 +223,7 @@ Gradus/
 └── web/      # bundle del navegador
 ```
 
-Python 3.13 · dependencias de ejecución: `httpx`, `httpx2`, `jsonschema`, `mcp` y el paquete Git externo `mneme` · gestionadas con `uv`.
+Python 3.13 · dependencias de ejecución: `httpx`, `httpx2`, `jsonschema`, `mcp` y el proyecto hermano `Mneme` para desarrollo (su paquete Git en instalaciones publicadas) · gestionadas con `uv`.
 
 ## 📚 Documentación
 

@@ -473,6 +473,77 @@ class TrustTest(unittest.TestCase):
                 mcp.remember_trust(tmp)
                 self.assertTrue(mcp.is_trusted(tmp))
 
+    def test_legacy_path_only_trust_requires_reconfirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / "trusted.json"
+            store.write_text(
+                json.dumps({"projects": [str(Path(tmp).resolve())]}),
+                encoding="utf-8",
+            )
+            with patch.object(mcp, "trust_file", lambda: store):
+                self.assertFalse(mcp.is_trusted(tmp))
+
+                mcp.remember_trust(tmp)
+
+                self.assertTrue(mcp.is_trusted(tmp))
+
+    def test_content_change_invalidates_trust(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            store = root / "trusted.json"
+            config = root / ".gradus" / "mcp.json"
+            config.parent.mkdir()
+            config.write_text('{"servers": {}}', encoding="utf-8")
+            with patch.object(mcp, "trust_file", lambda: store):
+                mcp.remember_trust(root)
+                self.assertTrue(mcp.is_trusted(root))
+
+                config.write_text('{"servers": {"demo": {}}}', encoding="utf-8")
+
+                self.assertFalse(mcp.is_trusted(root))
+                mcp.remember_trust(root)
+                self.assertTrue(mcp.is_trusted(root))
+
+    def test_extension_change_invalidates_trust(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            store = root / "trusted.json"
+            skill = root / ".gradus" / "extensions" / "skills" / "demo" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("first", encoding="utf-8")
+            with patch.object(mcp, "trust_file", lambda: store):
+                mcp.remember_trust(root)
+                self.assertTrue(mcp.is_trusted(root))
+
+                skill.write_text("second", encoding="utf-8")
+
+                self.assertFalse(mcp.is_trusted(root))
+
+    def test_trust_components_are_independent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            store = root / "trusted.json"
+            config = root / ".gradus" / "mcp.json"
+            config.parent.mkdir()
+            config.write_text('{"servers": {}}', encoding="utf-8")
+            skill = root / ".gradus" / "extensions" / "skills" / "demo" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("first", encoding="utf-8")
+            with patch.object(mcp, "trust_file", lambda: store):
+                mcp.remember_trust(root)
+
+                config.write_text('{"servers": {"demo": {}}}', encoding="utf-8")
+                self.assertFalse(mcp.is_trusted(root))
+                self.assertTrue(mcp.is_extensions_trusted(root))
+
+                skill.write_text("second", encoding="utf-8")
+                self.assertFalse(mcp.is_trusted(root))
+                self.assertFalse(mcp.is_extensions_trusted(root))
+
+                self.assertTrue(mcp.remember_extensions_trust(root))
+                self.assertTrue(mcp.is_extensions_trusted(root))
+                self.assertFalse(mcp.is_trusted(root))
+
     def test_forget_trust_removes_only_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp) / "trusted.json"

@@ -4,6 +4,7 @@ import type {
   Frame,
   MessageWire,
   ModelStatePayload,
+  QueueStatePayload,
   SessionListPayload,
   Snapshot,
   StatusPayload,
@@ -24,6 +25,41 @@ export function reduce(state: SessionState, frame: Frame): SessionState {
       const committed = commitTurns(state)
       if (committed.messages.some(existing => existing.id === message.id)) return committed
       return { ...committed, messages: [...committed.messages, message] }
+    }
+    case 'session/queue_state': {
+      const payload = frame.payload as QueueStatePayload
+      if (payload.status === 'queued') {
+        const pending = {
+          id: payload.id,
+          delivery: payload.delivery,
+          status: 'queued' as const,
+          text: payload.text ?? '',
+        }
+        const existing = state.pendingUserMessages.some(item => item.id === payload.id)
+        return {
+          ...state,
+          pendingUserMessages: existing
+            ? state.pendingUserMessages.map(item => (item.id === payload.id ? pending : item))
+            : [...state.pendingUserMessages, pending],
+          queueNotice: null,
+        }
+      }
+      const pendingUserMessages = state.pendingUserMessages.filter(
+        item => item.id !== payload.id,
+      )
+      if (payload.status === 'consumed') {
+        return { ...state, pendingUserMessages, queueNotice: null }
+      }
+      return {
+        ...state,
+        pendingUserMessages,
+        queueNotice: {
+          status: payload.status,
+          delivery: payload.delivery,
+          text: payload.text ?? '',
+          reason: payload.reason,
+        },
+      }
     }
     case 'agent/event':
       return applyEvent(state, frame.payload as WireEvent)
@@ -47,6 +83,7 @@ export function reduce(state: SessionState, frame: Frame): SessionState {
         error: payload.status === 'error' ? payload.error ?? null : null,
         // 一轮结束后不再需要审批；残留面板会挡在输入框上方。
         pendingConfirm: payload.status === 'running' ? state.pendingConfirm : null,
+        pendingUserMessages: payload.status === 'running' ? state.pendingUserMessages : [],
       }
     }
     case 'workspace/dirs': {
@@ -98,6 +135,8 @@ function fromSnapshot(state: SessionState, snapshot: Snapshot): SessionState {
     capabilities: snapshot.capabilities ?? [],
     turns: [],
     pendingConfirm: null,
+    pendingUserMessages: [],
+    queueNotice: null,
     error: null,
     lastStopReason: snapshot.lastStopReason ?? null,
     approvalMode: snapshot.approvalMode ?? 'ask',
@@ -160,6 +199,7 @@ export function applyEvent(state: SessionState, event: WireEvent): SessionState 
       return {
         ...state,
         status: 'idle',
+        pendingUserMessages: [],
         lastStopReason: event.stopReason ?? null,
       }
 
@@ -167,11 +207,18 @@ export function applyEvent(state: SessionState, event: WireEvent): SessionState 
       // 被中止不是失败：回到就绪，只把还在跑的工具标成已取消。
       const next = cancelRunningTools(state)
       if (event.kind === 'aborted') {
-        return { ...next, status: 'idle', error: null, lastStopReason: null }
+        return {
+          ...next,
+          status: 'idle',
+          pendingUserMessages: [],
+          error: null,
+          lastStopReason: null,
+        }
       }
       return {
         ...next,
         status: 'error',
+        pendingUserMessages: [],
         error: { kind: event.kind, message: event.message },
         lastStopReason: null,
       }

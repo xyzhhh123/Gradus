@@ -11,10 +11,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from ..ai.types import (
-    AssistantMessage,
     Message,
     TextBlock,
-    ThinkingBlock,
     ToolCallBlock,
     ToolResultMessage,
     UserMessage,

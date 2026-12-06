@@ -154,7 +154,7 @@ CLI 启动时先把 `<workspace>/.env` 里的键填入环境变量（`KEY=VALUE`
 - `exposure` 取 `direct` / `deferred` / `hidden`，server 级默认 `deferred`；`direct` 直接进 `LoopConfig.tools`，`hidden` 完全不投影，`deferred` 连上但不声明；
 - `toolExposure` 是 `工具名 -> exposure` 的覆盖表：先按精确名匹配，再按配置顺序取第一个命中的通配符（`fnmatch`），最后回落到 server 的 `exposure`；
 - `description` 是给模型看的 server 说明，只用于系统提示里的 deferred 列表；
-- 存在 deferred 工具时，`Session.connect` 在系统提示末尾追加一段「有工具可用但未声明」的通用说明，并列出 MCP server 的名字 + 描述（将来其它来源的 deferred 工具复用同一段说明）；
+- 存在 deferred 工具时，`Session.connect` 在系统提示末尾追加一段「有工具暂未加载」的说明：先列出最多 20 个 deferred 工具名 + 单行描述，再列 MCP server 的名字 + 描述。目录不包含 schema，也不加载工具；超出 20 个只显示剩余数量；
 - 暴露策略由 `registry.ToolCatalog` 统一持有：内置工具与直接声明的 MCP 工具按 `direct` 入册，MCP 的 `deferred` 工具按 `deferred` 入册，`hidden` 不经过目录；`callable_tools` 暴露 direct + deferred 给 codemode，但永远不含 hidden；工具来源不限于 MCP；
 - `tool_search(query, limit=8)`：在 `catalog.deferred` 里用共享 BM25（名字、描述、参数 schema）排序，叠加当前会话里工具成功/失败次数形成的轻量反馈分数，返回命中的工具说明并登记为待加载；本身只读、`parallel`；
 - 加载通过 `prepare_next_turn` 生效：只把新工具追加进下一轮 `LoopConfig.tools`，不写会话文件、不改历史消息；加载结果只在本次运行内有效，下一次 `prompt` 从原始工具集重新开始；
@@ -198,19 +198,26 @@ OAuth 登录（M12 续）：
 
 ### 5.3 扩展与技能
 
-扩展不加代码、不改契约，只放文件。目录只有一个：`<workspace>/.gradus/extensions`，跟着仓库走。
+扩展不加代码、不改契约，只放文件。加载两个根目录：
+
+- 用户级 `~/.gradus/extensions`：总是加载，只认 skills/commands，不执行工具代码；
+- 项目级 `<workspace>/.gradus/extensions`：需要信任，可放 tools/commands/skills。
 
 - `tools/*.py`：模块定义 `create_tool()`，返回一个 `AgentTool` 或它们的序列；按文件路径 `importlib` 导入，模块名带路径哈希，同名文件互不干扰；
 - `commands/*.md`：文件名即命令名，正文是提示词；`$ARGUMENTS` 替换成命令参数，没有占位符时参数追加在正文后；
-- `skills/*/SKILL.md`：frontmatter 里必须有 `description`，`name` 缺省用目录名；系统提示只列「名字 + 描述 + 路径」，正文由模型用 `read_file` 按需读取，也可以用 `/skill:<名字>` 强制展开。
+- `skills/*/SKILL.md`：frontmatter 里必须有 `description`，`name` 缺省用目录名；系统提示在总字符预算内列出「名字 + 描述」，正文由 `use_skill` 分片读取；
+- 用户 `/skill:<名字>` 与 `use_skill` 共用分片格式，不再一次注入全文；`$ARGUMENTS` 在分片前替换；
+- 用户 `/skill:` 显式触发手动专用技能后，当前 Session 会记录该技能的续读/资源授权；reload 后清空授权；
+- `use_skill_resource(name, path, offset)` 只读技能目录内 UTF-8 资源；接受相对 POSIX path 或匹配的 `skill://<name>/...` URI，并拒绝 `..`、绝对路径和 symlink escape；
+- 技能正文在加载时固定快照，同一会话的分片不会来自不同文件版本；`/reload` 才会创建新快照。
 
 冲突：同一目录内同名按文件名顺序，后加载的覆盖前面的；扩展工具与内置工具重名时跳过并告警（不覆盖内置）；单个文件加载失败只记一条告警，其余照常。
 
-信任：目录里是会执行的 Python，与 `.gradus/mcp.json` 共用同一份信任记录（`~/.gradus/trusted.json`，按项目路径记）。未信任且没有确认回调时跳过并告警；拒绝信任同样跳过。
+信任：`.gradus/mcp.json` 和 `.gradus/extensions` 分别生成 SHA-256 manifest，记入 `~/.gradus/trusted.json`。完整连接要求两者都匹配；`/reload` 只重新校验 extensions，路径不变但内容变化时需要重新确认；旧版纯路径信任记录不再直接放行。
 
 命令展开发生在 `Session.prompt`：以 `/` 开头但不是已加载命令时抛 `SessionError`，不发给模型；`Session.commands` / `skills` / `extension_warnings` 供 CLI 展示。
 
-热加载：CLI 的 `/reload` 重新扫描目录，重建工具集、系统提示与 `Agent`；历史保留，MCP 连接不动。启动时未信任的扩展目录不会重新询问，只提示重启。仍然不监听文件变化。
+热加载：CLI 的 `/reload` 重新扫描目录，重建工具集、系统提示与 `Agent`；历史保留，MCP 连接不动。若项目扩展或 MCP 配置内容已变化，必须先重新确认；非交互环境只给告警。仍然不监听文件变化。
 
 ### 5.4 项目规则文件
 
@@ -467,28 +474,31 @@ one.workspace_sync       # 合回结果：applied / deleted / error / kept
 
 | 段 | 放什么 | 位置 |
 | --- | --- | --- |
-| 索引 | `- name: description`（描述截断到 200 字符；名字永不裁剪） | 系统提示 |
+| 索引 | `- name: description`，总字符预算 6000；先完整描述，再压缩到 80 字符，最后省略并报告剩余数量 | 系统提示 |
 | 正文 | 去 frontmatter 的全文，包在 `<skill name="…">` 里 | `use_skill(name, offset=0)` 的返回值 |
 
 `use_skill` 是**常驻工具**（索引已经告诉模型有这些技能，工具却要再搜一次自相矛盾）。单次返回
 8,000 字符，超出时提示用 `offset` 续读；未知名字报错并列出可用技能。索引里**不带路径**——
-路径留给工具，带路径只会诱导模型绕过工具去 `read_file`。
+路径留给工具，带路径只会诱导模型绕过工具去 `read_file`。技能正文在加载时缓存为不可变快照，
+`/skill:` 也只注入第一段，并通过 `use_skill(arguments=..., offset=...)` 续读。
 
 导入 Claude / Codex 的 Skill 时，正文里的 `${CLAUDE_PLUGIN_ROOT}` /
-`${CLAUDE_SKILL_DIR}` 会在 `use_skill` 实际读取时展开成该 Skill 的安装目录。这样
-`templates/`、`scripts/`、`references/` 等随包资源可直接定位，同时索引仍不泄漏宿主路径。
+`${CLAUDE_SKILL_DIR}` 会转成 `skill://<name>/...` 受控 URI；`templates/`、`scripts/`、
+`references/` 通过 `use_skill_resource(name, path)` 读取。该工具直接读宿主技能目录并做 containment 校验，
+因此不依赖 file tool 的 workspace-relative 契约，也不要求 `.gradus` 被复制进 sandbox。
 
-用户入口保留：`/skill:name 参数` 把正文展开进用户消息（支持 `$ARGUMENTS`）。两条入口都记一次使用：
+用户入口保留：`/skill:name 参数` 把正文第一段展开进用户消息（支持 `$ARGUMENTS`）。两条入口都记一次使用：
 `Session.skills_used`，只在内存，暂不落盘。
 
 **frontmatter**：`name`（可选，缺省目录名，`^[a-z0-9-]+$`，≤64 字符）、`description`
 （必填，≤1024 字符，缺失或超长→警告并跳过）、`disable-model-invocation`（可选，默认 false）。
-资源目录 `references/` `scripts/` `templates/` 是约定，**不自动列清单**——需要时模型自己用
-`grep`/`glob`/`read_file` 翻。
+资源目录 `references/` `scripts/` `templates/` 是约定，**不自动列清单**——需要时模型使用
+`use_skill_resource` 读取；宿主绝对路径不进入模型上下文。
 
 设了 `disable-model-invocation: true` 的技能**只允许用户触发**：不进模型索引（列出来却调不动，
-只会让模型白试一次），`use_skill` 调它会报错并提示「只能由用户 `/skill:名字` 启动」，
-`/skill:` 本身照常可用。典型用途：生产部署、批量删除这类需要人明确点头的流程。
+只会让模型白试一次）。未授权时 `use_skill` / `use_skill_resource` 会拒绝；用户通过
+`/skill:名字` 显式启动后，当前 Session 获得续读和资源授权，reload 后清除。典型用途：
+生产部署、批量删除这类需要人明确点头的流程。
 
 **沙箱**：扩展从**宿主**工作区加载（`.gradus/` 被 `workspace.COPY_SKIP` 排除，副本里没有扩展
 目录），`use_skill` 读的也是宿主那份；有回归测试钉住「别改成 `tool_root`」。
@@ -546,7 +556,7 @@ workspace 模式（直写或 sandbox copy）。项目规则里的绝对 `path` �
 会让模型在两个最常用的编排动作上先撞一次墙。`check_background` 也留常驻，因为命令工具的
 `run_in_background` 描述直接指向它。
 
-代价要说清：编排工具的可发现性只剩「系统提示里那一句 + `tool_search` 的检索质量」。
+代价要说清：初始可发现性依赖「系统提示里最多 20 项目录 + `tool_search` 的检索质量」；超过目录上限的工具仍要依赖搜索或零命中索引。
 
 **检索（学 Pi，另加中文）**：`tool_search` 用 **BM25**（k1=1.2、b=0.75），检索文档是
 「工具名 + 下划线换空格的名字 + 描述 + 参数 schema 里的字段名与描述」；分词拆驼峰与下划线、

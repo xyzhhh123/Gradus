@@ -5,6 +5,7 @@ import type {
   MessageWire,
   ModelInfo,
   ModelSummary,
+  QueueDeliveryWire,
   SandboxInfo,
   SessionInfo,
   SessionStatus,
@@ -26,6 +27,20 @@ export interface TurnState {
 export interface PendingConfirm {
   id: string
   question: string
+}
+
+export interface PendingUserMessage {
+  id: string
+  delivery: QueueDeliveryWire
+  status: 'queued'
+  text: string
+}
+
+export interface QueueNotice {
+  status: 'dropped' | 'rejected'
+  delivery: QueueDeliveryWire
+  text: string
+  reason?: string
 }
 
 export interface SessionState {
@@ -54,6 +69,8 @@ export interface SessionState {
   models: ModelInfo[]
   activeModelId: string | null
   pendingConfirm: PendingConfirm | null
+  pendingUserMessages: PendingUserMessage[]
+  queueNotice: QueueNotice | null
   error: { kind: string; message: string } | null
   /** 最后一轮模型调用的终止原因；`length` 表示输出被截断。 */
   lastStopReason: StopReasonWire | null
@@ -79,6 +96,8 @@ export function initialState(): SessionState {
     models: [],
     activeModelId: null,
     pendingConfirm: null,
+    pendingUserMessages: [],
+    queueNotice: null,
     error: null,
     lastStopReason: null,
     approvalMode: 'ask',

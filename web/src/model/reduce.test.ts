@@ -30,7 +30,7 @@ describe('reduce', () => {
     const state = reduce(
       initialState(),
       frame('session/snapshot', {
-        protocolVersion: 1,
+        protocolVersion: 2,
         capabilities: [],
         messages: [{ id: 'm1', role: 'user', text: 'hi' }],
         status: 'idle',
@@ -47,7 +47,7 @@ describe('reduce', () => {
     const state = reduce(
       initialState(),
       frame('session/snapshot', {
-        protocolVersion: 1,
+        protocolVersion: 2,
         capabilities: [],
         messages: [
           {
@@ -86,7 +86,7 @@ describe('reduce', () => {
     let state = reduce(
       initialState(),
       frame('session/snapshot', {
-        protocolVersion: 1,
+        protocolVersion: 2,
         capabilities: ['approval/manage'],
         messages: [],
         status: 'idle',
@@ -220,5 +220,137 @@ describe('reduce', () => {
 
     state = reduce(state, frame('session/status', { status: 'idle' }))
     expect(state.pendingConfirm).toBeNull()
+  })
+
+  it('queued pending 消息按 id 幂等更新', () => {
+    const payload = {
+      id: 'steer-1',
+      delivery: 'steer',
+      status: 'queued',
+      text: '不要修改测试',
+    }
+
+    let state = reduce(initialState(), frame('session/queue_state', payload))
+    state = reduce(state, frame('session/queue_state', payload))
+
+    expect(state.pendingUserMessages).toEqual([payload])
+    expect(state.messages).toHaveLength(0)
+  })
+
+  it('consumed 帧移除 pending，正式消息由 session/message 落历史', () => {
+    let state = reduce(
+      initialState(),
+      frame('session/queue_state', {
+        id: 'follow-1',
+        delivery: 'follow_up',
+        status: 'queued',
+        text: '完成后补测试',
+      }),
+    )
+    state = reduce(
+      state,
+      frame('session/queue_state', {
+        id: 'follow-1',
+        delivery: 'follow_up',
+        status: 'consumed',
+        text: '完成后补测试',
+      }),
+    )
+    expect(state.pendingUserMessages).toEqual([])
+    expect(state.messages).toHaveLength(0)
+
+    state = reduce(
+      state,
+      frame('session/message', {
+        id: 'follow-1',
+        role: 'user',
+        text: '完成后补测试',
+      }),
+    )
+    expect(state.messages.at(-1)).toMatchObject({
+      id: 'follow-1',
+      role: 'user',
+      text: '完成后补测试',
+    })
+  })
+
+  it('dropped 和 rejected 不进入正式历史', () => {
+    let state = reduce(
+      initialState(),
+      frame('session/queue_state', {
+        id: 'steer-1',
+        delivery: 'steer',
+        status: 'queued',
+        text: '修正',
+      }),
+    )
+    state = reduce(
+      state,
+      frame('session/queue_state', {
+        id: 'steer-1',
+        delivery: 'steer',
+        status: 'dropped',
+        text: '修正',
+        reason: 'run_finished',
+      }),
+    )
+
+    expect(state.pendingUserMessages).toEqual([])
+    expect(state.messages).toHaveLength(0)
+    expect(state.queueNotice).toMatchObject({
+      status: 'dropped',
+      reason: 'run_finished',
+    })
+
+    state = reduce(
+      state,
+      frame('session/queue_state', {
+        id: 'reject-1',
+        delivery: 'follow_up',
+        status: 'rejected',
+        reason: 'not_running',
+      }),
+    )
+    expect(state.pendingUserMessages).toEqual([])
+    expect(state.queueNotice).toMatchObject({
+      status: 'rejected',
+      reason: 'not_running',
+    })
+  })
+
+  it('snapshot 和 idle 状态清空 pending queue', () => {
+    let state = reduce(
+      initialState(),
+      frame('session/queue_state', {
+        id: 'steer-1',
+        delivery: 'steer',
+        status: 'queued',
+        text: '修正',
+      }),
+    )
+    state = reduce(state, frame('session/status', { status: 'idle' }))
+    expect(state.pendingUserMessages).toEqual([])
+
+    state = reduce(
+      state,
+      frame('session/queue_state', {
+        id: 'steer-2',
+        delivery: 'steer',
+        status: 'queued',
+        text: '再次修正',
+      }),
+    )
+    state = reduce(
+      state,
+      frame('session/snapshot', {
+        protocolVersion: 2,
+        capabilities: ['session/steer'],
+        messages: [],
+        status: 'idle',
+        tools: [],
+        sandbox: { backend: 'restricted', warning: null },
+      }),
+    )
+    expect(state.pendingUserMessages).toEqual([])
   })
 })

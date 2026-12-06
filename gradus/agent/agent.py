@@ -31,7 +31,12 @@ from ..ai.providers import create_provider
 from ..ai.types import Message, UserMessage
 from .base import LoopConfig
 from .loop import run_loop
-from .queues import PendingMessageQueue, QueueMode
+from .queues import (
+    DEFAULT_MAX_PENDING_MESSAGES,
+    PendingMessageQueue,
+    QueueFullError,
+    QueueMode,
+)
 from .types import AgentDone, AgentError, AgentEvent, TurnEnd
 
 AgentState = Literal["idle", "running"]
@@ -55,6 +60,7 @@ class Agent:
         *,
         steering_mode: QueueMode = "all",
         follow_up_mode: QueueMode = "all",
+        max_pending_messages: int = DEFAULT_MAX_PENDING_MESSAGES,
     ) -> None:
         self._provider = provider
         self._config = config
@@ -65,6 +71,8 @@ class Agent:
         self._ended = False
         self._steering_mode = steering_mode
         self._follow_up_mode = follow_up_mode
+        self._max_pending_messages = max_pending_messages
+        self._queue_counter = 0
         self._steering: PendingMessageQueue | None = None
         self._follow_up: PendingMessageQueue | None = None
         self._client: httpx.AsyncClient | None = None
@@ -83,6 +91,7 @@ class Agent:
         messages: list[Message] | None = None,
         steering_mode: QueueMode = "all",
         follow_up_mode: QueueMode = "all",
+        max_pending_messages: int = DEFAULT_MAX_PENDING_MESSAGES,
     ) -> Agent:
         """建 Provider，并把连接池的寿命绑到本实例。
 
@@ -108,6 +117,7 @@ class Agent:
             messages,
             steering_mode=steering_mode,
             follow_up_mode=follow_up_mode,
+            max_pending_messages=max_pending_messages,
         )
         agent._client = client
         agent._owns_client = owned
@@ -146,22 +156,28 @@ class Agent:
         self._ensure_idle()
         return self._start(prompt=prompt)
 
-    def steer(self, text: str) -> None:
+    def steer(self, text: str) -> str:
         """运行中插话；空闲时调用会抛 `RuntimeError`。"""
-        self._push(self._steering, text, "steer")
+        return self._push(self._steering, text, "steer", "steer")
 
     def follow_up(
         self,
         text: str,
         *,
         origin: Literal["user", "harness"] = "user",
-    ) -> None:
+    ) -> str:
         """追加一个“做完当前任务后”的任务；空闲时抛 `RuntimeError`。
 
         `origin="harness"` 用于运行时排入的任务（例如定时触发），
         与 `notify` 的区别是它只在“这一轮本来要结束”时才被取走。
         """
-        self._push(self._follow_up, text, "follow_up", origin)
+        return self._push(
+            self._follow_up,
+            text,
+            "follow_up",
+            "follow_up",
+            origin,
+        )
 
     def notify(self, text: str) -> None:
         """注入一条非用户来源的消息（如后台任务完成通知）。
@@ -172,18 +188,36 @@ class Agent:
         """
         if self._state != "running" or self._steering is None:
             return
-        self._steering.push(UserMessage(text, origin="harness"))
+        try:
+            self._steering.push(
+                UserMessage(text, origin="harness"),
+                id=self._next_queue_id("steer"),
+                delivery="steer",
+            )
+        except QueueFullError:
+            return
 
     def _push(
         self,
         queue: PendingMessageQueue | None,
         text: str,
         name: str,
+        delivery: Literal["steer", "follow_up"],
         origin: Literal["user", "harness"] = "user",
-    ) -> None:
+    ) -> str:
         if self._state != "running" or queue is None:
             raise RuntimeError(f"cannot {name}: agent is not running")
-        queue.push(UserMessage(text, origin=origin))
+        queue_id = self._next_queue_id(delivery)
+        queue.push(
+            UserMessage(text, origin=origin),
+            id=queue_id,
+            delivery=delivery,
+        )
+        return queue_id
+
+    def _next_queue_id(self, delivery: Literal["steer", "follow_up"]) -> str:
+        self._queue_counter += 1
+        return f"{delivery}-{self._queue_counter:06d}"
 
     async def abort(self) -> None:
         """取消当前运行；已完成的轮次保留在历史里。"""
@@ -238,8 +272,14 @@ class Agent:
         self._ended = False
         queue: asyncio.Queue[Any] = asyncio.Queue()
         self._events = queue
-        self._steering = PendingMessageQueue(self._steering_mode)
-        self._follow_up = PendingMessageQueue(self._follow_up_mode)
+        self._steering = PendingMessageQueue(
+            self._steering_mode,
+            max_size=self._max_pending_messages,
+        )
+        self._follow_up = PendingMessageQueue(
+            self._follow_up_mode,
+            max_size=self._max_pending_messages,
+        )
 
         config = replace(
             self._config,

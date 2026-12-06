@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ...agent.base import AgentTool, ToolUpdateCallback
+from ...agent.base import ToolUpdateCallback
 from ...agent.types import ToolCapability, ToolResult
 from ...ai.base import ToolSpec
 from ..history import DEFAULT_LIMIT, MAX_LIMIT

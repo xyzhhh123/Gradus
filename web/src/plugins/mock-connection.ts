@@ -18,7 +18,7 @@ class MockConnection implements ConnectionApi {
     this.at(50, () => {
       this.setStatus('open')
       this.emit('session/snapshot', {
-        protocolVersion: 1,
+        protocolVersion: 2,
         capabilities: ['mock'],
         messages: [],
         status: 'idle',

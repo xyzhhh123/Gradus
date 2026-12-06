@@ -15,7 +15,12 @@ export class SessionStore {
 
   setConnection(connection: ConnectionStatus): void {
     if (this.state.connection === connection) return
-    this.commit({ ...this.state, connection })
+    this.commit({
+      ...this.state,
+      connection,
+      pendingUserMessages: connection === 'open' ? this.state.pendingUserMessages : [],
+      queueNotice: null,
+    })
   }
 
   resolveConfirm(id: string): void {

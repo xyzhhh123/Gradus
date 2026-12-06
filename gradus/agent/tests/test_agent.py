@@ -21,6 +21,7 @@ from gradus.agent.types import (
     AgentDone,
     AgentError,
     ToolExecutionStart,
+    UserMessageInjected,
 )
 from gradus.ai.types import AssistantMessage, ToolResultMessage, UserMessage
 
@@ -234,9 +235,11 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         )
         agent = Agent(provider, LoopConfig(system="", tools=[slow]))
         started = asyncio.Event()
+        seen: list[Any] = []
 
         async def consume() -> None:
             async for event in agent.prompt("hi"):
+                seen.append(event)
                 if (
                     isinstance(event, ToolExecutionStart)
                     and event.call.name == "slow"
@@ -245,8 +248,19 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
 
         consumer = asyncio.create_task(consume())
         await asyncio.wait_for(started.wait(), timeout=1)
-        agent.steer("look at b.py")
+        queue_id = agent.steer("look at b.py")
         await consumer
+
+        self.assertTrue(queue_id.startswith("steer-"))
+        injected = [
+            event
+            for event in seen
+            if isinstance(event, UserMessageInjected)
+        ]
+        self.assertEqual(len(injected), 1)
+        self.assertEqual(injected[0].id, queue_id)
+        self.assertEqual(injected[0].delivery, "steer")
+        self.assertEqual(injected[0].message.content, "look at b.py")
 
         second = provider.requests[1].messages
         self.assertTrue(
@@ -264,12 +278,18 @@ class AgentTest(unittest.IsolatedAsyncioTestCase):
         agent = Agent(provider, LoopConfig(system=""))
 
         iterator = agent.prompt("hi")
-        agent.follow_up("then this")
+        queue_id = agent.follow_up("then this")
         events = await drain(iterator)
 
         done = events[-1]
         self.assertIsInstance(done, AgentDone)
         self.assertEqual(done.turns, 2)
+        injected = [
+            event for event in events if isinstance(event, UserMessageInjected)
+        ]
+        self.assertEqual(len(injected), 1)
+        self.assertEqual(injected[0].id, queue_id)
+        self.assertEqual(injected[0].delivery, "follow_up")
         self.assertTrue(
             any(
                 isinstance(message, UserMessage)

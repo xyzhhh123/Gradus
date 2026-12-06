@@ -54,7 +54,7 @@ It does not:
 
 - `ToolResult(content: str, is_error: bool = False, terminate: bool = False, details: Any = None, structured_content: Any = None, usage: Usage | None = None)`; `structured_content` is model-visible as a capped `<structured_result>` block, while `details` and `usage` remain event-only.
 - `ToolCapability`: optional execution metadata (`effects`, result kind, workspace mutation, idempotency, retryability, contained effects, workspace-path semantics). Missing metadata is treated as unknown.
-- Eight run-level events: `AgentStart`, `TurnStart`, `ToolExecutionStart`, `ToolExecutionUpdate`, `ToolExecutionEnd`, `TurnEnd`, `AgentDone`, `AgentError`
+- Nine run-level events: `AgentStart`, `TurnStart`, `UserMessageInjected`, `ToolExecutionStart`, `ToolExecutionUpdate`, `ToolExecutionEnd`, `TurnEnd`, `AgentDone`, `AgentError`
 - `AgentTool`: `spec: ToolSpec`, `execution_mode: "serial" | "parallel"`, optional `capability: ToolCapability | None`, `async def execute(call_id, arguments, on_update=None) -> ToolResult`
 - `LoopConfig`: `system`, `tools`, `max_turns`, `max_output_tokens`, `temperature`, `reasoning`, `allow_parallel_tools`, `tool_timeout`, `hooks`, `get_steering_messages`, `get_follow_up_messages`
 - `AgentHooks`: `before_run` / `transform_messages` / `prepare_request` / `before_tool_call` / `after_tool_call` / `finish_turn` / `prepare_next_turn` / `before_finish` / `on_max_turns`, all optional
@@ -145,7 +145,7 @@ agent.reset()
 
 `Agent` owns the history and supports `prompt`, `continue_`, `steer`, `follow_up`, `abort`, `wait_for_idle`, and `reset`.
 
-- `steer` / `follow_up` are only valid while running; idle calls raise `RuntimeError`;
+- `steer` / `follow_up` are only valid while running and return a queue ID; idle calls raise `RuntimeError`;
 - each run owns its message queues, so unconsumed messages are dropped with the run and never leak into the next one;
 - `state` describes the run task, not whether the event stream has been fully consumed.
 
@@ -177,6 +177,7 @@ Agent-level events:
 ```text
 AgentStart
 TurnStart(index)
+UserMessageInjected(id, delivery, message)
 ToolExecutionStart(call)
 ToolExecutionUpdate(call, partial)
 ToolExecutionEnd(call, result, duration_ms)
@@ -185,7 +186,7 @@ AgentDone(new_messages, usage, turns, stop_reason)
 AgentError(kind, message, partial, new_messages, usage)
 ```
 
-The 12 events from `gradus.ai` are forwarded unchanged. `StreamDone` ends one model request; `AgentDone` ends the whole run.
+The 12 events from `gradus.ai` are forwarded unchanged. `StreamDone` ends one model request; `AgentDone` ends the whole run. `UserMessageInjected` reports the exact point where a queued steering/follow-up message leaves the pending queue and enters the run transcript.
 
 ## Tests
 

@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol
 from ..ai.base import ReasoningLevel, ToolSpec
 from ..ai.types import Message
 from .hooks import AgentHooks
+from .queues import QueuedUserMessage
 from .types import ToolCapability, ToolResult
 
 ExecutionMode = Literal["serial", "parallel"]
@@ -89,5 +90,9 @@ class LoopConfig:
     allow_parallel_tools: bool = True
     tool_timeout: float | None = None
     hooks: AgentHooks = field(default_factory=AgentHooks)
-    get_steering_messages: Callable[[], Sequence[Message]] | None = None
-    get_follow_up_messages: Callable[[], Sequence[Message]] | None = None
+    get_steering_messages: (
+        Callable[[], Sequence[Message | QueuedUserMessage]] | None
+    ) = None
+    get_follow_up_messages: (
+        Callable[[], Sequence[Message | QueuedUserMessage]] | None
+    ) = None

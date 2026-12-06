@@ -5,12 +5,14 @@
  * `capabilities` 用来让前端在旧后端上降级，而不是靠版本号硬拒。
  */
 
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
 
 /** 宿主能弹系统「选择文件夹」对话框时才出现在 `capabilities` 里。 */
 export const CAPABILITY_PICK = 'workspace/pick'
 export const CAPABILITY_MEMORY_MANAGE = 'memory/manage'
 export const CAPABILITY_APPROVAL_MANAGE = 'approval/manage'
+export const CAPABILITY_SESSION_STEER = 'session/steer'
+export const CAPABILITY_SESSION_FOLLOW_UP = 'session/follow_up'
 
 export interface Frame<T = unknown> {
   /** 单调递增，从 1 开始；快照固定为 0。 */
@@ -23,6 +25,16 @@ export type ConnectionStatus = 'connecting' | 'open' | 'closed'
 
 export type SessionStatus = 'idle' | 'running' | 'error'
 export type ApprovalModeWire = 'read-only' | 'ask' | 'auto'
+export type QueueDeliveryWire = 'steer' | 'follow_up'
+export type QueueStateWire = 'queued' | 'consumed' | 'dropped' | 'rejected'
+
+export interface QueueStatePayload {
+  id: string
+  delivery: QueueDeliveryWire
+  status: QueueStateWire
+  text?: string
+  reason?: string
+}
 
 export interface ToolCallWire {
   id: string
@@ -242,24 +254,107 @@ export interface MemoryFactWire {
   title: string
   description: string
   type: 'user' | 'feedback' | 'project' | 'reference' | 'constraint'
+  bucket: 'note' | 'representation' | 'inbox'
   scope: 'project' | 'global'
   activation: 'relevant' | 'pinned'
   priorityHint?: 'pinned' | 'user_explicit' | null
   subjectKey: string
   revision: number
-  freshness: 'fresh' | 'current' | 'stale' | 'expired'
+  freshness: 'fresh' | 'current' | 'stale' | 'expired' | 'archived'
   importance: number
   confidence: number
   evidence: string[]
   keywords: string[]
   updatedAt: string
+  sources?: MemorySourceWire[]
+}
+
+export interface MemorySourceWire {
+  kind: 'file' | 'config' | 'command' | 'url' | 'evidence'
+  locator: string
+  fingerprint: string
+  status: 'current' | 'stale' | 'missing' | 'unchecked' | 'error'
+  checkedAt?: string | null
+  intervalSeconds?: number
 }
 
 export interface MemoryStatePayload {
   enabled: boolean
   facts: MemoryFactWire[]
+  archivedFacts?: MemoryFactWire[]
   quality?: MemoryQualityIssueWire[]
   warnings: string[]
+  dreaming?: MemoryDreamingStatusWire
+  maintenance?: MemoryMaintenanceStatusWire
+  conflicts?: MemoryConflictWire[]
+}
+
+export interface MemoryConflictWire {
+  id: string
+  noteIds: string[]
+  reason: string
+  details: {
+    source?: string
+    notes?: Array<{
+      note_id: string
+      revision: number
+      content_hash?: string
+      state?: string
+      evidence?: string[]
+    }>
+  }
+  createdAt: string
+  history?: Array<{
+    status: 'open' | 'resolved' | 'dismissed'
+    actor: string
+    resolution: string
+    createdAt: string
+  }>
+}
+
+export interface MemoryDreamingStatusWire {
+  enabled: boolean
+  workerAlive?: boolean
+  busy?: boolean
+  references?: number
+  provider?: string
+  model?: string
+  semanticEnabled?: boolean
+  counts?: Record<string, number>
+  error?: string
+  lastError?: string
+  lastSuccessAt?: number | null
+  lastDrain?: Record<string, unknown>
+  scopeKey?: string
+}
+
+export interface MemorySourceCheckWire {
+  checked?: number
+  skipped?: number
+  staleSources?: number
+  errorSources?: number
+  staleNotes?: string[]
+  pendingDerivations?: number
+  pendingRebuilds?: number
+  failedRebuilds?: number
+  rebuilds?: Array<{
+    derivedNoteId: string
+    status: 'pending' | 'running' | 'failed' | 'completed'
+    attempts: number
+    reason: string
+    lastError: string
+  }>
+  error?: string
+}
+
+export interface MemoryMaintenanceStatusWire {
+  enabled: boolean
+  workerAlive?: boolean
+  busy?: boolean
+  references?: number
+  intervalSeconds?: number
+  lastCheck?: MemorySourceCheckWire
+  lastError?: string
 }
 
 export interface MemoryQualityIssueWire {
@@ -307,6 +402,8 @@ export interface StatusPayload {
 
 export type ClientCommand =
   | { type: 'session/prompt'; text: string }
+  | { type: 'session/steer'; text: string }
+  | { type: 'session/follow_up'; text: string }
   | { type: 'session/cancel' }
   | { type: 'session/create'; workspace?: string }
   | { type: 'session/open'; id: string }
@@ -345,6 +442,19 @@ export type ClientCommand =
     }
   | { type: 'memory/read'; name: string }
   | { type: 'memory/archive'; name: string }
+  | { type: 'memory/restore'; name: string }
+  | {
+      type: 'memory/rebuild-retry'
+      derivedNoteId?: string
+    }
+  | {
+      type: 'memory/conflict-resolve'
+      id: string
+      resolution: string
+      supersede?: string
+      by?: string
+      dismiss?: boolean
+    }
   | { type: 'memory/verify'; name: string }
   | {
       type: 'memory/priority'

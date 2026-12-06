@@ -19,7 +19,7 @@ dependencies = [
     "httpx2>=2.16.0",
     "jsonschema>=4.26.0",
     "mcp>=2.3.0",
-    "mneme @ git+https://github.com/xyzhhh123/Mneme.git@625a0307f2aab9b4a5db3184ede92ee5ff9e7df0",
+    "mneme @ git+https://github.com/xyzhhh123/Mneme.git",
 ]
 
 [project.urls]
@@ -42,6 +42,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 namespaces = true
 include = ["gradus*"]
+
+[tool.uv.sources]
+mneme = { path = "../Mneme", editable = true }
 
 [dependency-groups]
 dev = ["pytest>=8.3"]

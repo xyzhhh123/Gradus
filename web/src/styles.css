@@ -1298,6 +1298,66 @@ button:disabled {
   min-width: 0;
 }
 
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.composer-secondary {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+
+.composer-secondary:hover:not(:disabled) {
+  border-color: var(--border-3);
+  color: var(--text-1);
+}
+
+.composer-secondary:disabled {
+  opacity: 0.45;
+}
+
+.pending-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 0;
+}
+
+.pending-message {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+
+.pending-message-label {
+  flex: none;
+  color: var(--text-caption);
+}
+
+.pending-message-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-notice {
+  padding: 2px 2px 0;
+  color: var(--danger);
+  font-size: var(--fs-11_5);
+}
+
 /* ---------- 模型选择器 ---------- */
 
 .model-select {
@@ -2291,6 +2351,12 @@ button:disabled {
   color: var(--text-1);
 }
 
+.memory-toolbar > button.active {
+  border-color: var(--border-3);
+  background: var(--hover);
+  color: var(--text-1);
+}
+
 .memory-search {
   display: flex;
   flex: 1;
@@ -2332,6 +2398,162 @@ button:disabled {
 
 .memory-warning {
   color: var(--text-caption);
+}
+
+.memory-dreaming {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-1);
+  color: var(--text-caption);
+  font-size: var(--fs-11_5);
+}
+
+.memory-dreaming strong {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.memory-dreaming code {
+  overflow: hidden;
+  color: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-dreaming-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--text-caption);
+}
+
+.memory-dreaming-dot.active {
+  background: var(--accent);
+}
+
+.memory-dreaming-failed,
+.memory-dreaming-error {
+  color: var(--danger);
+}
+
+.memory-dreaming-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-dreaming button {
+  min-height: 24px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--bg-base);
+  color: var(--text-2);
+}
+
+.memory-dreaming button:hover {
+  background: var(--hover);
+  color: var(--text-1);
+}
+
+.memory-rebuild-list {
+  display: flex;
+  flex-basis: 100%;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 4px;
+}
+
+.memory-rebuild-row {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.memory-rebuild-row code,
+.memory-rebuild-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-rebuild-row button {
+  margin-left: 0;
+}
+
+.memory-conflicts {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 168px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-1);
+}
+
+.memory-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-1);
+  color: var(--text-caption);
+  font-size: var(--fs-11_5);
+}
+
+.memory-conflict:last-child {
+  border-bottom: 0;
+}
+
+.memory-conflict-head,
+.memory-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.memory-conflict-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.memory-conflict-history code {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-conflict-head strong {
+  color: var(--danger);
+}
+
+.memory-conflict-actions button {
+  max-width: 100%;
+  min-height: 26px;
+  overflow: hidden;
+  padding: 0 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--bg-base);
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-conflict-actions button:hover {
+  background: var(--hover);
+  color: var(--text-1);
 }
 
 .memory-content {
@@ -2705,6 +2927,22 @@ button:disabled {
 
   .memory-toolbar {
     flex-wrap: wrap;
+  }
+
+  .memory-dreaming {
+    flex-wrap: wrap;
+  }
+
+  .memory-dreaming-error {
+    flex-basis: 100%;
+  }
+
+  .memory-rebuild-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .memory-rebuild-row span:nth-of-type(2) {
+    grid-column: 1 / -1;
   }
 
   .memory-search {

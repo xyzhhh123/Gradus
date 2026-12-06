@@ -9,7 +9,9 @@
 一次运行的事件顺序：
 
     AgentStart
-    (TurnStart -> ai 事件* -> [ToolExecutionStart / ToolExecutionEnd]* -> TurnEnd)*
+    (TurnStart -> UserMessageInjected* -> ai 事件*
+      -> [ToolExecutionStart / ToolExecutionEnd]* -> TurnEnd
+      -> UserMessageInjected*)*
     AgentDone | AgentError
 
 `StreamDone` 是单轮结束，`AgentDone` 是整次运行结束；失败或取消走 `AgentError`。
@@ -32,6 +34,7 @@ from ..ai.types import (
     ToolCallBlock,
     ToolResultMessage,
     Usage,
+    UserMessage,
 )
 
 # =============================================================================
@@ -150,7 +153,7 @@ def model_visible_tool_content(result: ToolResult) -> str:
 
 
 # =============================================================================
-# 运行级事件（8 个）
+# 运行级事件（9 个）
 # =============================================================================
 
 
@@ -218,6 +221,15 @@ class TurnEnd:
 
 
 @dataclass
+class UserMessageInjected:
+    """A queued steering or follow-up message reached a real drain point."""
+
+    id: str
+    delivery: Literal["steer", "follow_up"]
+    message: UserMessage
+
+
+@dataclass
 class AgentDone:
     """整次运行正常结束。
 
@@ -254,6 +266,7 @@ class AgentError:
 AgentEvent = Union[
     AgentStart,
     TurnStart,
+    UserMessageInjected,
     AssistantEvent,
     ToolExecutionStart,
     ToolExecutionUpdate,

@@ -230,7 +230,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.16.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mcp", specifier = ">=2.3.0" },
-    { name = "mneme", git = "https://github.com/xyzhhh123/Mneme.git?rev=625a0307f2aab9b4a5db3184ede92ee5ff9e7df0" },
+    { name = "mneme", editable = "../Mneme" },
     { name = "starlette", marker = "extra == 'web'", specifier = ">=0.41" },
     { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.32" },
     { name = "websockets", marker = "extra == 'web'", specifier = ">=13" },
@@ -401,10 +401,16 @@ wheels = [
 [[package]]
 name = "mneme"
 version = "0.1.0"
-source = { git = "https://github.com/xyzhhh123/Mneme.git?rev=625a0307f2aab9b4a5db3184ede92ee5ff9e7df0#625a0307f2aab9b4a5db3184ede92ee5ff9e7df0" }
+source = { editable = "../Mneme" }
 dependencies = [
     { name = "httpx" },
 ]
+
+[package.metadata]
+requires-dist = [{ name = "httpx", specifier = ">=0.28.1" }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.3" }]
 
 [[package]]
 name = "opentelemetry-api"

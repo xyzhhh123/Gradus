@@ -54,7 +54,7 @@ ai/       Provider、内部协议
 
 - `ToolResult(content: str, is_error: bool = False, terminate: bool = False, details: Any = None, structured_content: Any = None, usage: Usage | None = None)`；`structured_content` 会以有上限的 `<structured_result>` 块进入模型历史，`details` 与 `usage` 仍只进事件。
 - `ToolCapability`：可选执行语义（effects、结果类型、是否修改 workspace、幂等、可重试、副作用是否被内层工具再次门禁、路径参数是否遵循 workspace-relative 契约）。缺少时按未知处理。
-- 8 个运行级事件：`AgentStart`、`TurnStart`、`ToolExecutionStart`、`ToolExecutionUpdate`、`ToolExecutionEnd`、`TurnEnd`、`AgentDone`、`AgentError`
+- 9 个运行级事件：`AgentStart`、`TurnStart`、`UserMessageInjected`、`ToolExecutionStart`、`ToolExecutionUpdate`、`ToolExecutionEnd`、`TurnEnd`、`AgentDone`、`AgentError`
 - `AgentTool`：`spec: ToolSpec`，`execution_mode: "serial" | "parallel"`，可选 `capability: ToolCapability | None`，`async def execute(call_id, arguments, on_update=None) -> ToolResult`
 - `LoopConfig`：`system`、`tools`、`max_turns`、`max_output_tokens`、`temperature`、`reasoning`、`allow_parallel_tools`、`tool_timeout`、`hooks`、`get_steering_messages`、`get_follow_up_messages`
 - `AgentHooks`：`before_run` / `transform_messages` / `prepare_request` / `before_tool_call` / `after_tool_call` / `finish_turn` / `prepare_next_turn` / `before_finish` / `on_max_turns`，全部可选
@@ -145,7 +145,7 @@ agent.reset()
 
 `Agent` 自己保存历史，支持 `prompt`、`continue_`、`steer`、`follow_up`、`abort`、`wait_for_idle`、`reset`。
 
-- `steer` / `follow_up` 只在运行中可用，空闲时抛 `RuntimeError`；
+- `steer` / `follow_up` 只在运行中可用并返回 queue ID，空闲时抛 `RuntimeError`；
 - 每条消息的队列只属于当前这次运行，没被消费就随运行结束丢弃，不会进入下一次运行；
 - `state` 只表示运行 task 的状态，不表示事件是否已经消费完。
 
@@ -177,6 +177,7 @@ agent 自己的事件：
 ```text
 AgentStart
 TurnStart(index)
+UserMessageInjected(id, delivery, message)
 ToolExecutionStart(call)
 ToolExecutionUpdate(call, partial)
 ToolExecutionEnd(call, result, duration_ms)
@@ -185,7 +186,7 @@ AgentDone(new_messages, usage, turns, stop_reason)
 AgentError(kind, message, partial, new_messages, usage)
 ```
 
-`gradus.ai` 的 12 个事件原样透传。`StreamDone` 表示单轮结束，`AgentDone` 表示整次运行结束。
+`gradus.ai` 的 12 个事件原样透传。`StreamDone` 表示单轮结束，`AgentDone` 表示整次运行结束。`UserMessageInjected` 表示 steering / follow-up 从 pending 队列真正进入运行 transcript 的位置。
 
 ## 测试
 

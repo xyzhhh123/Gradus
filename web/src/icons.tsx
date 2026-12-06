@@ -97,6 +97,24 @@ export function TrashIcon(props: Props) {
   )
 }
 
+export function ArchiveIcon(props: Props) {
+  return (
+    <Line {...props}>
+      <rect x="2.5" y="3" width="11" height="3" rx="1" />
+      <path d="M3.5 6v6.5h9V6M6.5 8.5h3" />
+    </Line>
+  )
+}
+
+export function RestoreIcon(props: Props) {
+  return (
+    <Line {...props}>
+      <path d="M4 6.5A4.5 4.5 0 1 1 4.7 11" />
+      <path d="M4 3.5v3h3" />
+    </Line>
+  )
+}
+
 export function PlusIcon(props: Props) {
   return (
     <Line {...props}>

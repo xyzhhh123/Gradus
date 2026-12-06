@@ -47,7 +47,7 @@ coding/*  ->  agent/*  ->  ai/*
 
 **已完成**
 
-- `types.py`：`ToolResult`（含 `terminate` / `details` / `structured_content` / `usage`）、8 个运行级事件（含 `ToolExecutionUpdate`）、`AgentEvent` 联合；只依赖标准库与 `gradus.ai.types`。
+- `types.py`：`ToolResult`（含 `terminate` / `details` / `structured_content` / `usage`）、9 个运行级事件（含 `UserMessageInjected` 与 `ToolExecutionUpdate`）、`AgentEvent` 联合；只依赖标准库与 `gradus.ai.types`。
 - `base.py`：`AgentTool` 协议（`spec` + `execution_mode` + `async execute`）、`LoopConfig`（含 `hooks`、`tool_timeout`、`get_steering_messages`、`get_follow_up_messages`）；只依赖 `gradus.ai.base`、`gradus.ai.types`、`gradus.agent.hooks` 与 `gradus.agent.types`。
 - `hooks.py`：9 个控制 hook 的 Context / Result / 回调类型与 `AgentHooks` 注册对象：`before_run`、`transform_messages`、`prepare_request`、`before_tool_call`、`after_tool_call`、`finish_turn`、`prepare_next_turn`、`before_finish`、`on_max_turns`；全部 async 且可选。
 - `validation.py`：`jsonschema`（Draft 2020-12）完整参数校验与错误格式化。

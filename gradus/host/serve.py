@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator, Coroutine
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import uvicorn
 from starlette.applications import Starlette
@@ -30,7 +30,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from ..agent.types import AgentEvent
+from ..agent.types import AgentEvent, UserMessageInjected
 from ..ai.envfile import load_env_file
 from ..ai.services import SERVICES
 from ..coding.config import (
@@ -48,19 +48,21 @@ from ..coding.mcp import McpConfigError
 from mneme import (
     GenerationConflict,
     InvalidRecordError,
+    MemoryConflictStatus,
     MemoryRecord,
     MemoryPriority,
+    MemorySource,
     MemoryState,
     RecordNotFound,
     RevisionConflict,
     SearchDomain,
     SearchRequest,
-    is_default_visible,
+    representation_for_path,
 )
 from ..coding.memory_context import MemoryServices, build_memory_services
 from ..coding.multiagent import AgentTeam
 from ..coding.schedule import ScheduledJob
-from ..coding.session import Session, SessionError
+from ..coding.session import Session, SessionError, SessionQueueError
 from .wire import (
     CAPABILITIES as BASE_CAPABILITIES,
     PICK_CAPABILITY,
@@ -203,6 +205,7 @@ class Connection:
         self.session: Session | None = None
         self.run_task: asyncio.Task[None] | None = None
         self.switch_task: asyncio.Task[None] | None = None
+        self.pending_user_messages: dict[str, dict[str, Any]] = {}
         self.memory_task: asyncio.Task[None] | None = None
         self.clock_task: asyncio.Task[None] | None = None
         self.team: AgentTeam | None = None
@@ -231,6 +234,104 @@ class Connection:
         async with self.send_lock:
             self.seq += 1
             await self.ws.send_json({"seq": self.seq, "type": frame_type, "payload": payload})
+
+    async def send_queue_state(
+        self,
+        queue_id: str,
+        delivery: str,
+        status: str,
+        *,
+        text: str = "",
+        reason: str | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
+            "id": queue_id,
+            "delivery": delivery,
+            "status": status,
+        }
+        if text:
+            payload["text"] = text
+        if reason:
+            payload["reason"] = reason
+        await self.send("session/queue_state", payload)
+
+    async def queue_user_message(
+        self,
+        delivery: Literal["steer", "follow_up"],
+        text: str,
+    ) -> None:
+        rejected_id = f"q-{self.next_id()}"
+        value = text.strip()
+        if not value:
+            await self.send_queue_state(
+                rejected_id,
+                delivery,
+                "rejected",
+                reason="invalid_text",
+            )
+            return
+        if self.switch_task is not None and not self.switch_task.done():
+            await self.send_queue_state(
+                rejected_id,
+                delivery,
+                "rejected",
+                reason="session_switching",
+            )
+            return
+        session = self.session
+        if session is None:
+            await self.send_queue_state(
+                rejected_id,
+                delivery,
+                "rejected",
+                reason="session_closed",
+            )
+            return
+        if self.run_task is None or self.run_task.done():
+            await self.send_queue_state(
+                rejected_id,
+                delivery,
+                "rejected",
+                reason="not_running",
+            )
+            return
+        try:
+            queue_id = (
+                session.steer(value)
+                if delivery == "steer"
+                else session.follow_up(value)
+            )
+        except SessionQueueError as exc:
+            await self.send_queue_state(
+                rejected_id,
+                delivery,
+                "rejected",
+                reason=exc.kind,
+            )
+            return
+
+        self.pending_user_messages[queue_id] = {
+            "delivery": delivery,
+            "text": value,
+        }
+        await self.send_queue_state(
+            queue_id,
+            delivery,
+            "queued",
+            text=value,
+        )
+
+    async def drop_pending_messages(self, reason: str) -> None:
+        pending = list(self.pending_user_messages.items())
+        self.pending_user_messages.clear()
+        for queue_id, item in pending:
+            await self.send_queue_state(
+                queue_id,
+                item["delivery"],
+                "dropped",
+                text=item["text"],
+                reason=reason,
+            )
 
     async def run(self) -> None:
         self.reload_settings()
@@ -402,6 +503,28 @@ class Connection:
         error: dict[str, Any] | None = None
         try:
             async for event in events:
+                if isinstance(event, UserMessageInjected):
+                    pending = self.pending_user_messages.pop(event.id, None)
+                    text = (
+                        pending["text"]
+                        if pending is not None
+                        else event.message.content
+                    )
+                    await self.send_queue_state(
+                        event.id,
+                        event.delivery,
+                        "consumed",
+                        text=text,
+                    )
+                    await self.send(
+                        "session/message",
+                        {
+                            "id": event.id,
+                            "role": "user",
+                            "text": text,
+                        },
+                    )
+                    continue
                 payload = encode_event(event)
                 if payload is None:
                     continue
@@ -418,6 +541,14 @@ class Connection:
         return error
 
     async def _finish_turn(self, error: dict[str, Any] | None) -> None:
+        reason = (
+            "cancelled"
+            if error is not None and error.get("kind") == "aborted"
+            else "run_failed"
+            if error is not None
+            else "run_finished"
+        )
+        await self.drop_pending_messages(reason)
         if error is None:
             await self.send("session/status", {"status": "idle"})
         else:
@@ -860,6 +991,16 @@ class Connection:
             if self.run_task is not None and not self.run_task.done():
                 return  # 一次只跑一轮；并发输入由前端禁用发送
             self.run_task = asyncio.create_task(self.run_prompt(text))
+        elif kind == "session/steer":
+            await self.queue_user_message(
+                "steer",
+                str(command.get("text") or ""),
+            )
+        elif kind == "session/follow_up":
+            await self.queue_user_message(
+                "follow_up",
+                str(command.get("text") or ""),
+            )
         elif kind == "session/cancel":
             if self.session is not None:
                 await self.session.abort()
@@ -906,6 +1047,18 @@ class Connection:
         elif kind == "memory/archive":
             await self.start_memory_command(
                 self.handle_memory_archive(str(command.get("name") or ""))
+            )
+        elif kind == "memory/restore":
+            await self.start_memory_command(
+                self.handle_memory_restore(str(command.get("name") or ""))
+            )
+        elif kind == "memory/conflict-resolve":
+            await self.start_memory_command(
+                self.handle_memory_conflict_resolve(command)
+            )
+        elif kind == "memory/rebuild-retry":
+            await self.start_memory_command(
+                self.handle_memory_rebuild_retry(command)
             )
         elif kind == "memory/verify":
             await self.handle_memory_verify(str(command.get("name") or ""))
@@ -962,17 +1115,54 @@ class Connection:
         return {
             "enabled": True,
             "facts": [
-                _memory_fact_payload(record)
-                for record in (
-                    record
-                    for record in services.store.list_records(
-                        states=(MemoryState.ACTIVE,)
-                    )
-                    if is_default_visible(record, now=now)
+                _memory_fact_payload(
+                    record,
+                    services.runtime.sources(record.id),
+                )
+                for record in services.runtime.visible_records(now=now)
+            ],
+            "archivedFacts": [
+                _memory_fact_payload(
+                    record,
+                    services.runtime.sources(record.id),
+                )
+                for record in services.runtime.archived_records()
+            ],
+            "conflicts": [
+                {
+                    "id": conflict.conflict_id,
+                    "noteIds": list(conflict.note_ids),
+                    "reason": conflict.reason,
+                    "details": conflict.details,
+                    "createdAt": conflict.created_at.isoformat(),
+                    "history": [
+                        {
+                            "status": event["status"],
+                            "actor": event["actor"],
+                            "resolution": event["resolution"],
+                            "createdAt": event["created_at"].isoformat(),
+                        }
+                        for event in services.runtime.conflict_events(
+                            conflict.conflict_id
+                        )
+                    ],
+                }
+                for conflict in services.runtime.conflicts(
+                    status=MemoryConflictStatus.OPEN
                 )
             ],
             "quality": [],
             "warnings": [],
+            "dreaming": (
+                {"enabled": False}
+                if self.session is None
+                else self.session.dreaming_status
+            ),
+            "maintenance": (
+                {"enabled": False}
+                if self.session is None
+                else self.session.maintenance_status
+            ),
         }
 
     async def send_memory_state(self) -> None:
@@ -993,7 +1183,7 @@ class Connection:
         query = str(command.get("query") or "").strip()
         try:
             result = await asyncio.to_thread(
-                services.retrieval.search,
+                services.runtime.search,
                 SearchRequest(
                     query=query,
                     domain=SearchDomain.MEMORY,
@@ -1006,12 +1196,15 @@ class Connection:
             return
         hits = []
         for hit in result.hits:
-            record = services.store.get(hit.note_id or "")
+            record = services.runtime.get(hit.note_id or "")
             if record is None:
                 continue
             hits.append(
                 {
-                    **_memory_fact_payload(record),
+                    **_memory_fact_payload(
+                        record,
+                        services.runtime.sources(record.id),
+                    ),
                     "score": hit.score,
                     "snippet": hit.excerpt,
                     "freshness": record.state.value,
@@ -1060,20 +1253,13 @@ class Connection:
             return
         try:
             saved = await asyncio.to_thread(
-                services.store.create_note,
+                services.runtime.create_memory,
                 path,
                 content,
+                representation=representation_for_path(path),
                 note_id=name,
                 priority_hint=priority,
             )
-            await asyncio.to_thread(
-                services.index.rebuild_note,
-                services.store,
-                saved.id,
-            )
-            semantic_index = services.retrieval.semantic_index
-            if semantic_index is not None:
-                semantic_index.schedule_prebuild()
         except (InvalidRecordError, OSError, UnicodeError) as exc:
             await self.send("memory/error", {"message": str(exc)})
             return
@@ -1091,19 +1277,22 @@ class Connection:
                 {"message": "persistent memory is disabled for this workspace"},
             )
             return
-        record = services.store.get(name)
+        record = services.runtime.get(name)
         if record is None:
             await self.send("memory/error", {"message": f"memory {name!r} was not found"})
             return
         try:
-            body = services.store.read_note(name)
+            body = services.runtime.read_memory_content(name)
         except (RecordNotFound, OSError, UnicodeError) as exc:
             await self.send("memory/error", {"message": str(exc)})
             return
         await self.send(
             "memory/fact",
             {
-                **_memory_fact_payload(record),
+                **_memory_fact_payload(
+                    record,
+                    services.runtime.sources(record.id),
+                ),
                 "body": body,
                 "text": body,
             },
@@ -1117,19 +1306,19 @@ class Connection:
                 {"message": "persistent memory is disabled for this workspace"},
             )
             return
-        record = services.store.get(name)
+        record = services.runtime.get(name)
         if record is None:
             await self.send("memory/error", {"message": f"memory {name!r} was not found"})
             return
         approved = await self.confirm.ask(
-            f"Delete memory note {record.id!r} at {record.path}?"
+            f"Archive memory note {record.id!r} at {record.path}?"
         )
         if not approved:
-            await self.send("memory/error", {"message": "memory delete was not approved"})
+            await self.send("memory/error", {"message": "memory archive was not approved"})
             return
         try:
             evidence = await asyncio.to_thread(
-                services.store.append_evidence,
+                services.runtime.append_evidence,
                 f"web-memory-archive-{record.id}",
                 (
                     f"Actor web requested archive of {record.id} at "
@@ -1138,22 +1327,15 @@ class Connection:
                 kind="memory_lifecycle",
             )
             await asyncio.to_thread(
-                services.store.delete_note,
+                services.runtime.transition,
                 record.id,
+                MemoryState.ARCHIVED,
                 expected_revision=record.revision,
-                expected_generation=services.store.generation().generation,
+                expected_generation=services.runtime.status().generation,
                 actor="web",
                 reason="web=archive",
                 evidence_refs=(evidence,),
             )
-            await asyncio.to_thread(
-                services.index.rebuild_note,
-                services.store,
-                record.id,
-            )
-            semantic_index = services.retrieval.semantic_index
-            if semantic_index is not None:
-                semantic_index.schedule_prebuild()
         except (
             GenerationConflict,
             InvalidRecordError,
@@ -1170,6 +1352,220 @@ class Connection:
         )
         await self.send_memory_state()
 
+    async def handle_memory_restore(self, name: str) -> None:
+        services = self.memory_services()
+        if services is None:
+            await self.send(
+                "memory/error",
+                {"message": "persistent memory is disabled for this workspace"},
+            )
+            return
+        record = services.runtime.get(name)
+        if record is None:
+            await self.send(
+                "memory/error",
+                {"message": f"memory {name!r} was not found"},
+            )
+            return
+        if record.state is not MemoryState.ARCHIVED:
+            await self.send(
+                "memory/error",
+                {"message": f"memory {name!r} is not archived"},
+            )
+            return
+        approved = await self.confirm.ask(
+            f"Restore archived memory note {record.id!r} at {record.path}?"
+        )
+        if not approved:
+            await self.send(
+                "memory/error",
+                {"message": "memory restore was not approved"},
+            )
+            return
+        try:
+            evidence = await asyncio.to_thread(
+                services.runtime.append_evidence,
+                f"web-memory-restore-{record.id}",
+                (
+                    f"Actor web requested restore of {record.id} at "
+                    f"{record.path}; reason=web=restore"
+                ),
+                kind="memory_lifecycle",
+            )
+            restored = await asyncio.to_thread(
+                services.runtime.transition,
+                record.id,
+                MemoryState.ACTIVE,
+                expected_revision=record.revision,
+                actor="web",
+                reason="web=restore",
+                evidence_refs=(evidence,),
+            )
+        except (
+            GenerationConflict,
+            InvalidRecordError,
+            RecordNotFound,
+            RevisionConflict,
+            OSError,
+            UnicodeError,
+        ) as exc:
+            await self.send("memory/error", {"message": str(exc)})
+            return
+        await self.send(
+            "memory/restored",
+            {"name": restored.id, "id": restored.id, "path": restored.path},
+        )
+        await self.send_memory_state()
+
+    async def handle_memory_conflict_resolve(
+        self,
+        command: dict[str, Any],
+    ) -> None:
+        services = self.memory_services()
+        if services is None:
+            await self.send(
+                "memory/error",
+                {"message": "persistent memory is disabled for this workspace"},
+            )
+            return
+        conflict_id = str(command.get("id") or "").strip()
+        resolution = str(command.get("resolution") or "").strip()
+        supersede = str(command.get("supersede") or "").strip()
+        successor = str(command.get("by") or "").strip()
+        dismiss = bool(command.get("dismiss"))
+        if not conflict_id or not resolution:
+            await self.send(
+                "memory/error",
+                {"message": "conflict id and resolution are required"},
+            )
+            return
+        conflict = next(
+            (
+                item
+                for item in services.runtime.conflicts()
+                if item.conflict_id == conflict_id
+            ),
+            None,
+        )
+        if conflict is None:
+            await self.send(
+                "memory/error",
+                {"message": f"memory conflict {conflict_id!r} was not found"},
+            )
+            return
+        if bool(supersede) != bool(successor):
+            await self.send(
+                "memory/error",
+                {"message": "supersede and by must be provided together"},
+            )
+            return
+        approved = await self.confirm.ask(
+            f"Resolve memory conflict {conflict_id} as {resolution!r}?"
+        )
+        if not approved:
+            await self.send(
+                "memory/error",
+                {"message": "memory conflict resolution was not approved"},
+            )
+            return
+        try:
+            if supersede:
+                if {supersede, successor} - set(conflict.note_ids):
+                    raise ValueError(
+                        "supersede notes must belong to the conflict"
+                    )
+                current = services.runtime.get(supersede)
+                if current is None:
+                    raise RecordNotFound(
+                        f"memory note {supersede!r} was not found"
+                    )
+                evidence = await asyncio.to_thread(
+                    services.runtime.append_evidence,
+                    f"web-conflict-resolve-{conflict_id}",
+                    (
+                        f"Actor web resolved conflict {conflict_id} by "
+                        f"superseding {supersede} with {successor}; "
+                        f"reason={resolution}"
+                    ),
+                    kind="memory_conflict",
+                )
+                resolved, _updated = await asyncio.to_thread(
+                    services.runtime.resolve_conflict_with_supersede,
+                    conflict_id,
+                    superseded_note_id=supersede,
+                    successor_note_id=successor,
+                    expected_revision=current.revision,
+                    expected_generation=services.runtime.status().generation,
+                    resolution=resolution,
+                    actor="web",
+                    evidence_refs=(evidence,),
+                )
+            else:
+                resolved = await asyncio.to_thread(
+                    services.runtime.resolve_conflict,
+                    conflict_id,
+                    resolution=resolution,
+                    status=(
+                        MemoryConflictStatus.DISMISSED
+                        if dismiss
+                        else MemoryConflictStatus.RESOLVED
+                    ),
+                    actor="web",
+                    details={
+                        "supersede": None,
+                        "by": None,
+                    },
+                )
+        except (
+            GenerationConflict,
+            InvalidRecordError,
+            RecordNotFound,
+            RevisionConflict,
+            OSError,
+            UnicodeError,
+            ValueError,
+        ) as exc:
+            await self.send("memory/error", {"message": str(exc)})
+            return
+        await self.send(
+            "memory/conflict-resolved",
+            {
+                "id": resolved.conflict_id,
+                "status": resolved.status.value,
+            },
+        )
+        await self.send_memory_state()
+
+    async def handle_memory_rebuild_retry(
+        self,
+        command: dict[str, Any],
+    ) -> None:
+        services = self.memory_services()
+        if services is None:
+            await self.send(
+                "memory/error",
+                {"message": "persistent memory is disabled for this workspace"},
+            )
+            return
+        derived_note_id = str(
+            command.get("derivedNoteId") or ""
+        ).strip() or None
+        try:
+            count = await asyncio.to_thread(
+                services.runtime.retry_rebuilds,
+                derived_note_id,
+            )
+        except (InvalidRecordError, OSError, UnicodeError) as exc:
+            await self.send("memory/error", {"message": str(exc)})
+            return
+        if self.session is not None:
+            self.session.notify_maintenance()
+        await self.send(
+            "memory/rebuild-retry",
+            {"requeued": count},
+        )
+        await self.send_memory_state()
+
     async def handle_memory_verify(self, name: str) -> None:
         services = self.memory_services()
         if services is None:
@@ -1178,20 +1574,15 @@ class Connection:
                 {"message": "persistent memory is disabled for this workspace"},
             )
             return
-        record = services.store.get(name)
+        record = services.runtime.get(name)
         if record is None:
             await self.send("memory/error", {"message": f"memory {name!r} was not found"})
             return
         try:
             verified = await asyncio.to_thread(
-                services.store.verify_note,
+                services.runtime.verify,
                 name,
                 expected_revision=record.revision,
-            )
-            await asyncio.to_thread(
-                services.index.rebuild_note,
-                services.store,
-                name,
             )
         except (RecordNotFound, OSError, UnicodeError) as exc:
             await self.send("memory/error", {"message": str(exc)})
@@ -1223,7 +1614,7 @@ class Connection:
                 {"message": "persistent memory is disabled for this workspace"},
             )
             return
-        record = services.store.get(name)
+        record = services.runtime.get(name)
         if record is None:
             await self.send("memory/error", {"message": f"memory {name!r} was not found"})
             return
@@ -1241,15 +1632,10 @@ class Connection:
             return
         try:
             updated = await asyncio.to_thread(
-                services.store.set_priority_hint,
+                services.runtime.set_priority_hint,
                 record.id,
                 priority,
                 expected_revision=record.revision,
-            )
-            await asyncio.to_thread(
-                services.index.rebuild_note,
-                services.store,
-                record.id,
             )
         except (InvalidRecordError, RecordNotFound, RevisionConflict) as exc:
             await self.send("memory/error", {"message": str(exc)})
@@ -1356,6 +1742,7 @@ class Connection:
 
     async def shutdown(self) -> None:
         # 先停时钟与调度：否则关会话的同时它们还在点火下一条。
+        self.pending_user_messages.clear()
         await self.stop_clock()
         await self.stop_team()
 
@@ -1404,6 +1791,7 @@ class Connection:
 
 def _memory_fact_payload(
     record: MemoryRecord,
+    sources: tuple[MemorySource, ...] = (),
 ) -> dict[str, Any]:
     title = Path(record.path).stem.replace("-", " ").replace("_", " ").title()
     return {
@@ -1412,6 +1800,7 @@ def _memory_fact_payload(
         "title": title,
         "description": record.path,
         "representation": record.representation.value,
+        "bucket": record.bucket.value,
         "priorityHint": (
             None if record.priority_hint is None else record.priority_hint.value
         ),
@@ -1434,6 +1823,21 @@ def _memory_fact_payload(
         "evidence": [ref.source_id for ref in record.evidence_refs],
         "keywords": [],
         "updatedAt": record.updated_at.isoformat(),
+        "sources": [
+            {
+                "kind": source.kind.value,
+                "locator": source.locator,
+                "fingerprint": source.fingerprint,
+                "status": source.status.value,
+                "checkedAt": (
+                    None
+                    if source.checked_at is None
+                    else source.checked_at.isoformat()
+                ),
+                "intervalSeconds": source.check_interval_seconds,
+            }
+            for source in sources
+        ],
     }
 
 

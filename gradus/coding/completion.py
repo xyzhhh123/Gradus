@@ -24,9 +24,23 @@ _CHANGE_TOOLS = frozenset(
         "apply_patch",
     }
 )
-_COMMAND_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||&|\r?\n)\s*")
+_REDIRECTION = re.compile(r"(?:\*|\d*)>&\d*|&>\d*")
+_COMMAND_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\r?\n)\s*")
+_BASH_COMMAND_SPLIT = re.compile(r"\s*(?:&&|\|\||;|&|\r?\n)\s*")
+_PIPE_SPLIT = re.compile(r"\s*\|\s*")
 _MASKED_FAILURE = re.compile(r"\|\|\s*(?:true|:|exit\s+0)\b", re.IGNORECASE)
 _BACKGROUND_COMMAND = re.compile(r"(?<!&)&(?!&)")
+_POWERSHELL_OUTPUT_FILTERS = frozenset(
+    {
+        "format-list",
+        "format-table",
+        "out-host",
+        "out-string",
+        "select-object",
+    }
+)
+_POSIX_OUTPUT_FILTERS = frozenset({"cat", "head", "tail"})
+_POWERSHELL_STATUS_VAR = re.compile(r"(?i)\$(?:LASTEXITCODE|\?)")
 _DIRECT_VERIFIERS = frozenset(
     {
         "pytest",
@@ -75,7 +89,7 @@ class CompletionGate:
                 self.change_version += 1
                 self._pending = False
                 return
-            if _is_verification_command(command):
+            if _is_verification_command(command, tool_name):
                 self.verified_version = self.change_version
             return
         if self._is_change(tool_name, result):
@@ -112,17 +126,92 @@ class CompletionGate:
         return isinstance(value, dict) and bool(value.get("workspace_changes"))
 
 
-def _is_verification_command(command: str) -> bool:
+def _is_verification_command(command: str, tool_name: str) -> bool:
+    command = _REDIRECTION.sub(" ", command)
     if (
         not command.strip()
         or _MASKED_FAILURE.search(command)
-        or _BACKGROUND_COMMAND.search(command)
+        or (tool_name == "bash" and _BACKGROUND_COMMAND.search(command))
     ):
         return False
-    segments = [
-        segment for segment in _COMMAND_SPLIT.split(command) if segment.strip()
+    splitter = _BASH_COMMAND_SPLIT if tool_name == "bash" else _COMMAND_SPLIT
+    commands = [
+        segment for segment in splitter.split(command) if segment.strip()
     ]
-    return bool(segments) and _segment_is_verification(segments[-1])
+    if not commands:
+        return False
+
+    for index in range(len(commands) - 1, -1, -1):
+        pipeline = [
+            segment.strip()
+            for segment in _PIPE_SPLIT.split(commands[index])
+            if segment.strip()
+        ]
+        if _is_verification_pipeline(pipeline, tool_name, commands[:index]):
+            return True
+        if not _is_status_diagnostic(commands[index], tool_name):
+            return False
+    return False
+
+
+def _is_verification_pipeline(
+    pipeline: list[str],
+    tool_name: str,
+    preceding_commands: list[str],
+) -> bool:
+    if not pipeline or not _segment_is_verification(pipeline[0]):
+        return False
+    if len(pipeline) == 1:
+        return True
+
+    filters = (
+        _POWERSHELL_OUTPUT_FILTERS
+        if tool_name == "powershell"
+        else _POSIX_OUTPUT_FILTERS
+    )
+    if not all(_is_output_filter(segment, filters) for segment in pipeline[1:]):
+        return False
+
+    # PowerShell is invoked with LASTEXITCODE propagation by ShellTool. Bash
+    # without pipefail reports the last pipeline stage's status, so only trust a
+    # Bash pipeline when pipefail was enabled explicitly.
+    return tool_name == "powershell" or any(
+        _enables_pipefail(segment) for segment in preceding_commands
+    )
+
+
+def _is_output_filter(segment: str, allowed: frozenset[str]) -> bool:
+    try:
+        tokens = shlex.split(segment, posix=True)
+    except ValueError:
+        return False
+    return bool(tokens) and tokens[0].lower() in allowed
+
+
+def _enables_pipefail(segment: str) -> bool:
+    try:
+        tokens = shlex.split(segment, posix=True)
+    except ValueError:
+        return False
+    return bool(tokens) and tokens[0] == "set" and "pipefail" in tokens[1:]
+
+
+def _is_status_diagnostic(segment: str, tool_name: str) -> bool:
+    if tool_name != "powershell" or not _POWERSHELL_STATUS_VAR.search(segment):
+        return False
+    stripped = segment.strip()
+    if stripped.startswith(('"', "'")):
+        return True
+    try:
+        tokens = shlex.split(segment, posix=True)
+    except ValueError:
+        return False
+    return bool(tokens) and tokens[0].lower() in {
+        "echo",
+        "exit",
+        "write-host",
+        "write-output",
+    }
 
 
 def _segment_is_verification(segment: str) -> bool:
@@ -144,6 +233,7 @@ def _segment_is_verification(segment: str) -> bool:
         return len(tokens) >= 3 and tokens[1] == "-m" and tokens[2] in {
             "pytest",
             "mypy",
+            "unittest",
         }
     if first == "uv" and len(tokens) >= 2 and tokens[1] == "run":
         return _segment_is_verification(shlex.join(tokens[2:]))
