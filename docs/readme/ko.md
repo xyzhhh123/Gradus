@@ -58,6 +58,27 @@ Gradus는 Modal에서 DeepSeek V4.1 Flash로 22문제를 실행했습니다.
 
 나머지 `requests` 3문제에서 수정 대상 테스트 18개가 모두 통과했습니다. TLS 인증서 검증 오류로 실패한 회귀 테스트 4개는 공식 참조 패치를 적용해도 실패했습니다.
 
+<details>
+<summary>문제 분포 (저장소 11개, 총 22문제)</summary>
+
+| 저장소 | 문제 수 | PR # | 공식 평가 통과 수 |
+|---|---:|---|---:|
+| `psf/requests` | 3 | 1724, 1766, 1921 | 0/3 |
+| `pylint-dev/pylint` | 3 | 4604, 4661, 4970 | 3/3 |
+| `pytest-dev/pytest` | 3 | 5262, 10051, 10081 | 3/3 |
+| `django/django` | 2 | 10097, 10880 | 2/2 |
+| `pydata/xarray` | 2 | 2905, 3095 | 2/2 |
+| `scikit-learn/scikit-learn` | 2 | 10297, 10844 | 2/2 |
+| `sphinx-doc/sphinx` | 2 | 10323, 10435 | 2/2 |
+| `sympy/sympy` | 2 | 11618, 12096 | 2/2 |
+| `matplotlib/matplotlib` | 1 | 13989 | 1/1 |
+| `mwaskom/seaborn` | 1 | 3069 | 1/1 |
+| `pallets/flask` | 1 | 5014 | 1/1 |
+
+[전체 문제 목록](../../bench/tasks-all-unique.jsonl)
+
+</details>
+
 ## 🚀 빠른 시작
 
 ### 💻 CLI 실행

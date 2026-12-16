@@ -58,6 +58,27 @@ Gradus hat diese 22 Aufgaben mit DeepSeek V4.1 Flash auf Modal ausgeführt.
 
 Bei den drei übrigen `requests`-Aufgaben bestanden alle 18 Tests für die geforderten Änderungen. Vier Regressionstests scheiterten an der TLS-Zertifikatsprüfung. Dieselben Tests schlugen auch mit den Referenzpatches fehl.
 
+<details>
+<summary>Verteilung der 22 Aufgaben auf 11 Repositorys</summary>
+
+| Repository | Aufgaben | PR # | Laut offizieller Auswertung gelöst |
+|---|---:|---|---:|
+| `psf/requests` | 3 | 1724, 1766, 1921 | 0/3 |
+| `pylint-dev/pylint` | 3 | 4604, 4661, 4970 | 3/3 |
+| `pytest-dev/pytest` | 3 | 5262, 10051, 10081 | 3/3 |
+| `django/django` | 2 | 10097, 10880 | 2/2 |
+| `pydata/xarray` | 2 | 2905, 3095 | 2/2 |
+| `scikit-learn/scikit-learn` | 2 | 10297, 10844 | 2/2 |
+| `sphinx-doc/sphinx` | 2 | 10323, 10435 | 2/2 |
+| `sympy/sympy` | 2 | 11618, 12096 | 2/2 |
+| `matplotlib/matplotlib` | 1 | 13989 | 1/1 |
+| `mwaskom/seaborn` | 1 | 3069 | 1/1 |
+| `pallets/flask` | 1 | 5014 | 1/1 |
+
+[Vollständige Aufgabenliste](../../bench/tasks-all-unique.jsonl)
+
+</details>
+
 ## 🚀 Schnellstart
 
 ### 💻 Die CLI starten

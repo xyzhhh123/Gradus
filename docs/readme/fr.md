@@ -58,6 +58,27 @@ Gradus a exécuté ces 22 tâches sur Modal avec DeepSeek V4.1 Flash.
 
 Les trois tâches restantes de `requests` ont réussi les 18 tests ciblés. Quatre tests de régression ont échoué lors de la vérification des certificats TLS. Ces mêmes tests ont aussi échoué avec les correctifs de référence.
 
+<details>
+<summary>Répartition des 22 tâches entre 11 dépôts</summary>
+
+| Dépôt | Tâches | PR # | Résolues selon l’outil officiel |
+|---|---:|---|---:|
+| `psf/requests` | 3 | 1724, 1766, 1921 | 0/3 |
+| `pylint-dev/pylint` | 3 | 4604, 4661, 4970 | 3/3 |
+| `pytest-dev/pytest` | 3 | 5262, 10051, 10081 | 3/3 |
+| `django/django` | 2 | 10097, 10880 | 2/2 |
+| `pydata/xarray` | 2 | 2905, 3095 | 2/2 |
+| `scikit-learn/scikit-learn` | 2 | 10297, 10844 | 2/2 |
+| `sphinx-doc/sphinx` | 2 | 10323, 10435 | 2/2 |
+| `sympy/sympy` | 2 | 11618, 12096 | 2/2 |
+| `matplotlib/matplotlib` | 1 | 13989 | 1/1 |
+| `mwaskom/seaborn` | 1 | 3069 | 1/1 |
+| `pallets/flask` | 1 | 5014 | 1/1 |
+
+[Liste complète des tâches](../../bench/tasks-all-unique.jsonl)
+
+</details>
+
 ## 🚀 Démarrage rapide
 
 ### 💻 Lancer la CLI

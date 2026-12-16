@@ -58,6 +58,27 @@ Gradus は DeepSeek V4.1 Flash を使い、Modal 上で 22 問を実行しまし
 
 残る `requests` の 3 問では、修正対象のテスト 18 件がすべて通りました。TLS 証明書の検証で失敗した回帰テスト 4 件は、公式の参照パッチでも失敗しました。
 
+<details>
+<summary>問題の内訳（11 リポジトリ、全 22 問）</summary>
+
+| リポジトリ | 問題数 | PR # | 公式判定での合格数 |
+|---|---:|---|---:|
+| `psf/requests` | 3 | 1724, 1766, 1921 | 0/3 |
+| `pylint-dev/pylint` | 3 | 4604, 4661, 4970 | 3/3 |
+| `pytest-dev/pytest` | 3 | 5262, 10051, 10081 | 3/3 |
+| `django/django` | 2 | 10097, 10880 | 2/2 |
+| `pydata/xarray` | 2 | 2905, 3095 | 2/2 |
+| `scikit-learn/scikit-learn` | 2 | 10297, 10844 | 2/2 |
+| `sphinx-doc/sphinx` | 2 | 10323, 10435 | 2/2 |
+| `sympy/sympy` | 2 | 11618, 12096 | 2/2 |
+| `matplotlib/matplotlib` | 1 | 13989 | 1/1 |
+| `mwaskom/seaborn` | 1 | 3069 | 1/1 |
+| `pallets/flask` | 1 | 5014 | 1/1 |
+
+[問題一覧](../../bench/tasks-all-unique.jsonl)
+
+</details>
+
 ## 🚀 クイックスタート
 
 ### 💻 CLI を実行する

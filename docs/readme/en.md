@@ -58,6 +58,27 @@ Gradus ran these 22 tasks on Modal with DeepSeek V4.1 Flash.
 
 All 18 target tests passed across the three remaining `requests` tasks. Four regression tests failed TLS certificate verification. The same tests also failed with the reference patches.
 
+<details>
+<summary>Task distribution (22 tasks across 11 repositories)</summary>
+
+| Repository | Tasks | PR # | Resolved by the harness |
+|---|---:|---|---:|
+| `psf/requests` | 3 | 1724, 1766, 1921 | 0/3 |
+| `pylint-dev/pylint` | 3 | 4604, 4661, 4970 | 3/3 |
+| `pytest-dev/pytest` | 3 | 5262, 10051, 10081 | 3/3 |
+| `django/django` | 2 | 10097, 10880 | 2/2 |
+| `pydata/xarray` | 2 | 2905, 3095 | 2/2 |
+| `scikit-learn/scikit-learn` | 2 | 10297, 10844 | 2/2 |
+| `sphinx-doc/sphinx` | 2 | 10323, 10435 | 2/2 |
+| `sympy/sympy` | 2 | 11618, 12096 | 2/2 |
+| `matplotlib/matplotlib` | 1 | 13989 | 1/1 |
+| `mwaskom/seaborn` | 1 | 3069 | 1/1 |
+| `pallets/flask` | 1 | 5014 | 1/1 |
+
+[Full task list](../../bench/tasks-all-unique.jsonl)
+
+</details>
+
 ## 🚀 Quick start
 
 ### 💻 Run the CLI
