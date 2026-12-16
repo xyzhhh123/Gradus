@@ -14,12 +14,26 @@ jobs:
     # Windows only for now: the `restricted` sandbox backend is the primary
     # target and the suite is verified there. Linux is not yet exercised.
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Gradus
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: Gradus
+
+      # uv.lock resolves the editable Mneme package at ../Mneme.
+      - uses: actions/checkout@v4
+        with:
+          repository: xyzhhh123/Mneme
+          ref: 70d0530b21edd705595df9781890bfd2920f9db6
+          path: Mneme
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          cache-dependency-glob: Gradus/uv.lock
           python-version: "3.13"
 
       # The `web` extra is required: gradus/host tests import the host,
