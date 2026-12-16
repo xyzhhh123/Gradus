@@ -49,6 +49,15 @@ Tres afirmaciones que lo separan del arnés de agentes habitual.
 - 🐍 **Codemode** — el modelo escribe Python que llama a `tools.*`; solo `text()` / `return` entran en el contexto.
 - 💾 **Sesiones y contexto** — historial JSONL, reanudación, presupuesto de tokens, compactación automática y cambio de modelo a mitad de sesión.
 
+## 📊 SWE-bench Verified (subconjunto de 22 tareas)
+
+Gradus ejecutó estas 22 tareas en Modal con DeepSeek V4.1 Flash.
+
+- **19/22 (86,36%)** — Resultado del evaluador oficial
+- **22/22 (100%)** — Tras [descontar los fallos del entorno](../../bench/grade.py)
+
+Las tres tareas restantes de `requests` superaron las 18 pruebas específicas. Cuatro pruebas de regresión fallaron al verificar certificados TLS. Esas mismas pruebas también fallaron con los parches de referencia.
+
 ## 🚀 Inicio rápido
 
 ### 💻 Ejecutar la CLI

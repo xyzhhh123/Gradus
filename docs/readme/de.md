@@ -49,6 +49,15 @@ Drei Aussagen, die es vom üblichen Agent-Harness unterscheiden.
 - 🐍 **Codemode** — das Modell schreibt Python, das `tools.*` aufruft; nur `text()` / `return` landen im Kontext.
 - 💾 **Sessions und Kontext** — JSONL-Verlauf, Fortsetzen, Token-Budget, automatische Kompaktierung, Modellwechsel mitten in der Session.
 
+## 📊 SWE-bench Verified (Teilmenge von 22 Aufgaben)
+
+Gradus hat diese 22 Aufgaben mit DeepSeek V4.1 Flash auf Modal ausgeführt.
+
+- **19/22 (86,36 %)** — Ergebnis des offiziellen Auswertungstools
+- **22/22 (100 %)** — Nach [Berücksichtigung von Umgebungsfehlern](../../bench/grade.py)
+
+Bei den drei übrigen `requests`-Aufgaben bestanden alle 18 Tests für die geforderten Änderungen. Vier Regressionstests scheiterten an der TLS-Zertifikatsprüfung. Dieselben Tests schlugen auch mit den Referenzpatches fehl.
+
 ## 🚀 Schnellstart
 
 ### 💻 Die CLI starten

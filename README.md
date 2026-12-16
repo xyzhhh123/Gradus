@@ -49,6 +49,15 @@ uv run gradus
 - 🐍 **Codemode** —— 模型写 Python 调用 `tools.*`，只有 `text()` / `return` 的结果进入上下文。
 - 💾 **会话与上下文** —— JSONL 历史、断点恢复、token 预算、自动压缩、会话中途换模型。
 
+## 📊 SWE-bench Verified（22 题子集）
+
+Gradus 使用 DeepSeek V4.1 Flash 在 Modal 上运行了这 22 道题。
+
+- **19/22 (86.36%)** — 官方评测脚本原始结果
+- **22/22 (100%)** — 按[项目评分规则](bench/grade.py)扣除环境影响后
+
+其余 3 道 `requests` 题的 18 项目标测试全部通过。影响评分的 4 项回归测试均因 TLS 证书验证失败而报错，换用官方参考补丁后，同样的测试也未通过。
+
 ## 🚀 快速开始
 
 ### 💻 运行 CLI

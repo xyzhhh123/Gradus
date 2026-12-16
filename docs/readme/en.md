@@ -49,6 +49,15 @@ Three claims that separate it from the usual agent harness.
 - 🐍 **Codemode** — the model writes Python that calls `tools.*`; only `text()` / `return` enters the context.
 - 💾 **Sessions and context** — JSONL history, resume, token budgeting, automatic compaction, mid-session model switching.
 
+## 📊 SWE-bench Verified (22-task subset)
+
+Gradus ran these 22 tasks on Modal with DeepSeek V4.1 Flash.
+
+- **19/22 (86.36%)** — Raw score from the official harness
+- **22/22 (100%)** — After [accounting for environment failures](../../bench/grade.py)
+
+All 18 target tests passed across the three remaining `requests` tasks. Four regression tests failed TLS certificate verification. The same tests also failed with the reference patches.
+
 ## 🚀 Quick start
 
 ### 💻 Run the CLI

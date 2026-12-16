@@ -49,6 +49,15 @@ Trois affirmations qui le distinguent du harnais d'agent habituel.
 - 🐍 **Codemode** — le modèle écrit du Python qui appelle `tools.*` ; seuls `text()` / `return` entrent dans le contexte.
 - 💾 **Sessions et contexte** — historique JSONL, reprise, budget de jetons, compactage automatique, changement de modèle en cours de session.
 
+## 📊 SWE-bench Verified (sous-ensemble de 22 tâches)
+
+Gradus a exécuté ces 22 tâches sur Modal avec DeepSeek V4.1 Flash.
+
+- **19/22 (86,36 %)** — Résultat brut de l’outil officiel
+- **22/22 (100 %)** — Après [prise en compte des erreurs liées à l’environnement](../../bench/grade.py)
+
+Les trois tâches restantes de `requests` ont réussi les 18 tests ciblés. Quatre tests de régression ont échoué lors de la vérification des certificats TLS. Ces mêmes tests ont aussi échoué avec les correctifs de référence.
+
 ## 🚀 Démarrage rapide
 
 ### 💻 Lancer la CLI
