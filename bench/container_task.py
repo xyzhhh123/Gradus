@@ -163,9 +163,9 @@ async def main(argv: list[str] | None = None) -> int:
 
     trace = (output / f"{args.task_id}.trajectory.jsonl").open("a", encoding="utf-8")
 
-    def record(kind: str, **fields: object) -> None:
+    def record(event_type: str, **fields: object) -> None:
         """逐事件落盘：即使中途超时被杀，已经发生的步骤也留得下来。"""
-        payload = {"type": kind, **fields}
+        payload = {"type": event_type, **fields}
         trace.write(json.dumps(payload, ensure_ascii=False) + "\n")
         trace.flush()
 

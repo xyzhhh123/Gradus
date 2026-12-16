@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -22,7 +24,9 @@ from pathlib import Path
 
 sys.stdout.reconfigure(errors="replace")
 
-LOGS_ROOT = Path(r"H:\bench\logs")
+BENCH_ROOT = Path(r"H:\bench")
+LOGS_ROOT = BENCH_ROOT / "logs"
+SWEBENCH_MODAL_ENTRY = Path(__file__).resolve().with_name("swebench_modal_entry.py")
 BASELINE_DIR = Path(r"H:\bench\baselines")
 TEST_PATH = re.compile(r"(^|/)tests?/|(^|/)test_[^/]*\.py$")
 INTERESTING = re.compile(
@@ -77,6 +81,50 @@ def tail_logs(root: Path, stop: threading.Event, seen: dict[str, int]) -> None:
         stop.wait(3.0)
 
 
+def _require_swebench() -> None:
+    """Fail with the project-specific setup hint instead of an ImportError."""
+    if importlib.util.find_spec("swebench") is None:
+        raise RuntimeError(
+            "Modal 判题需要官方 swebench 包。先运行：\n"
+            "  uv sync --extra bench-modal\n"
+            "然后运行：uv run --extra bench-modal modal token new"
+        )
+
+
+def _swebench_argv(
+    *,
+    predictions_path: str,
+    run_id: str,
+    instance_ids: list[str],
+    max_workers: int,
+    timeout: int,
+    modal: bool,
+) -> list[str]:
+    """Build the official SWE-bench evaluation command without shell quoting."""
+    argv = [
+        sys.executable,
+        str(SWEBENCH_MODAL_ENTRY) if modal else "-m",
+        *([] if modal else ["swebench.harness.run_evaluation"]),
+        "-d",
+        "SWE-bench/SWE-bench_Verified",
+        "-s",
+        "test",
+        "-p",
+        predictions_path,
+        "-id",
+        run_id,
+        "--max_workers",
+        str(max_workers),
+        "--timeout",
+        str(timeout),
+        "-i",
+        *instance_ids,
+    ]
+    if modal:
+        argv.extend(["--modal", "true"])
+    return argv
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="批量判定（带实时日志）")
     parser.add_argument("--run-id", help="bench/runs 下的一次运行")
@@ -90,6 +138,11 @@ def main(argv: list[str] | None = None) -> int:
         help="先跑 gold 基线：gold 也挂的测试记为环境问题，不算模型回归",
     )
     parser.add_argument("--timeout", type=int, default=1800)
+    parser.add_argument(
+        "--modal",
+        action="store_true",
+        help="用官方 swebench Modal 后端完成镜像构建、补丁应用和测试判定",
+    )
     args = parser.parse_args(argv)
 
     root = Path(__file__).resolve().parents[1]
@@ -121,12 +174,18 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
     )
     ids = [item["instance_id"] for item in predictions]
+    backend = "Modal" if args.modal else "Docker"
+    print(f"判题后端：{backend}", flush=True)
+    if args.modal:
+        _require_swebench()
     print(f"判定 {len(ids)} 题：{', '.join(ids)}", flush=True)
     print(f"预测文件：{pred_path}", flush=True)
 
     gold_failures: dict[str, set[str]] = {}
     if args.with_gold:
-        gold_failures = ensure_baseline(ids, args.max_workers, args.timeout)
+        gold_failures = ensure_baseline(
+            ids, args.max_workers, args.timeout, modal=args.modal
+        )
         for instance, failed in gold_failures.items():
             if failed:
                 print(f"  [gold] {instance}: {len(failed)} 个测试在基准环境里本来就挂", flush=True)
@@ -137,41 +196,61 @@ def main(argv: list[str] | None = None) -> int:
     watcher = threading.Thread(target=tail_logs, args=(log_root, stop, seen), daemon=True)
     watcher.start()
 
-    command = (
-        "pip install -q swebench 2>&1 | tail -1 && "
-        "python -m swebench.harness.run_evaluation "
-        "-d SWE-bench/SWE-bench_Verified -s test "
-        f"-p /bench/{pred_path.name} -id {label} "
-        f"--max_workers {args.max_workers} --timeout {args.timeout}"
-    )
-    if args.instances:
-        command += " -i " + " ".join(args.instances)
-    else:
-        command += " -i " + " ".join(ids)
-
     started = time.monotonic()
-    process = subprocess.Popen(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "-v",
-            "H:\\bench:/bench",
-            "-v",
-            "/var/run/docker.sock:/var/run/docker.sock",
-            "-w",
-            "/bench",
-            "python:3.11",
-            "bash",
-            "-lc",
-            command,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    if args.modal:
+        process = subprocess.Popen(
+            _swebench_argv(
+                predictions_path=str(pred_path),
+                run_id=label,
+                instance_ids=ids,
+                max_workers=args.max_workers,
+                timeout=args.timeout,
+                modal=True,
+            ),
+            cwd=BENCH_ROOT,
+            env={
+                **os.environ,
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
+                "NO_COLOR": "1",
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    else:
+        command = (
+            "pip install -q swebench 2>&1 | tail -1 && "
+            "python -m swebench.harness.run_evaluation "
+            "-d SWE-bench/SWE-bench_Verified -s test "
+            f"-p /bench/{pred_path.name} -id {label} "
+            f"--max_workers {args.max_workers} --timeout {args.timeout} "
+            f"-i {' '.join(ids)}"
+        )
+        process = subprocess.Popen(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-v",
+                "H:\\bench:/bench",
+                "-v",
+                "/var/run/docker.sock:/var/run/docker.sock",
+                "-w",
+                "/bench",
+                "python:3.11",
+                "bash",
+                "-lc",
+                command,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
     assert process.stdout is not None
     for line in process.stdout:
         line = line.rstrip()
@@ -184,7 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     elapsed = time.monotonic() - started
     print()
     print(f"harness 退出码 {process.returncode}，用时 {elapsed / 60:.1f} 分钟")
-    cleanup_containers()
+    if not args.modal:
+        cleanup_containers()
     return report(log_root, ids, gold_failures)
 
 
@@ -211,7 +291,9 @@ def _failed_tests(data: dict) -> set[str]:
     return failed
 
 
-def ensure_baseline(ids: list[str], workers: int, timeout: int) -> dict[str, set[str]]:
+def ensure_baseline(
+    ids: list[str], workers: int, timeout: int, *, modal: bool = False
+) -> dict[str, set[str]]:
     """每个实例跑一次 gold 补丁，把「基准环境里本来就挂」的测试记下来。
 
     这是判定可信度的关键一步：我们的容器网络/证书与官方环境不同，
@@ -227,23 +309,44 @@ def ensure_baseline(ids: list[str], workers: int, timeout: int) -> dict[str, set
     if missing:
         label = "gold-baseline"
         print(f"gold 基线：{len(missing)} 题需要先跑基准（缓存里没有）", flush=True)
-        command = (
-            "pip install -q swebench 2>&1 | tail -1 && "
-            "python -m swebench.harness.run_evaluation "
-            "-d SWE-bench/SWE-bench_Verified -s test "
-            f"-p gold -id {label} --max_workers {workers} --timeout {timeout} "
-            "-i " + " ".join(missing)
-        )
-        subprocess.run(
-            [
-                "docker", "run", "--rm",
-                "-v", "H:\\bench:/bench",
-                "-v", "/var/run/docker.sock:/var/run/docker.sock",
-                "-w", "/bench",
-                "python:3.11", "bash", "-lc", command,
-            ],
-            check=False,
-        )
+        if modal:
+            _require_swebench()
+            subprocess.run(
+                _swebench_argv(
+                    predictions_path="gold",
+                    run_id=label,
+                    instance_ids=missing,
+                    max_workers=workers,
+                    timeout=timeout,
+                    modal=True,
+                ),
+                cwd=BENCH_ROOT,
+                env={
+                    **os.environ,
+                    "PYTHONUTF8": "1",
+                    "PYTHONIOENCODING": "utf-8",
+                    "NO_COLOR": "1",
+                },
+                check=False,
+            )
+        else:
+            command = (
+                "pip install -q swebench 2>&1 | tail -1 && "
+                "python -m swebench.harness.run_evaluation "
+                "-d SWE-bench/SWE-bench_Verified -s test "
+                f"-p gold -id {label} --max_workers {workers} --timeout {timeout} "
+                "-i " + " ".join(missing)
+            )
+            subprocess.run(
+                [
+                    "docker", "run", "--rm",
+                    "-v", "H:\\bench:/bench",
+                    "-v", "/var/run/docker.sock:/var/run/docker.sock",
+                    "-w", "/bench",
+                    "python:3.11", "bash", "-lc", command,
+                ],
+                check=False,
+            )
         for instance, data in _read_reports(LOGS_ROOT / "run_evaluation" / label, missing).items():
             (BASELINE_DIR / f"{instance}.json").write_text(
                 json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"

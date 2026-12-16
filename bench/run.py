@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -64,6 +65,7 @@ def plan_for(args: argparse.Namespace, tasks: list[Task]) -> dict:
         "tasks": [task.id for task in tasks],
         "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "sandbox": args.sandbox,
+        "mode": args.mode,
         "config": args.config or "default",
         "note": "切片运行：model/题单/config 在开跑后不再改动",
     }
@@ -127,6 +129,7 @@ async def run_many(
     workers: int,
     deadline: float,
     max_tasks: int,
+    on_result: Callable[[Any], None] | None = None,
 ) -> list[Any]:
     """并发跑一批题：最多 `workers` 个同时进行，结果按完成顺序返回。
 
@@ -142,8 +145,15 @@ async def run_many(
             return await run_one(task)
 
     targets = tasks[:max_tasks] if max_tasks else tasks
-    results = await asyncio.gather(*(one(task) for task in targets))
-    return [result for result in results if result]
+    pending = {asyncio.create_task(one(task)) for task in targets}
+    results = []
+    for future in asyncio.as_completed(pending):
+        result = await future
+        if result:
+            results.append(result)
+            if on_result is not None:
+                on_result(result)
+    return results
 
 
 async def main(argv: list[str] | None = None) -> int:
@@ -157,8 +167,8 @@ async def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--model", default="", help="只用于写进 plan；实际取自配置")
     parser.add_argument("--sandbox", default="local", help="评测时用 local：容器本身就是边界")
-    parser.add_argument("--mode", choices=("container", "exec", "host"), default="exec", help="container=每题一次性容器；host=宿主直跑（无边界，仅调试）")
-    parser.add_argument("--max-turns", type=int, default=60, help="每题最多几次模型请求")
+    parser.add_argument("--mode", choices=("container", "exec", "host", "modal"), default="exec", help="container=一次性容器；exec=本地 Docker exec；modal=Modal Sandbox；host=宿主直跑（无边界，仅调试）")
+    parser.add_argument("--max-turns", type=int, default=200, help="每题最多几次模型请求")
     parser.add_argument("--workers", type=int, default=1, help="同时跑几题（每题一个容器）")
     parser.add_argument("--config", help="Gradus config path; default uses GRADUS_HOME/config.json")
     parser.add_argument("--self-checks", type=int, default=2, help="exec 模式：失败后再给几次修复机会")
@@ -168,7 +178,6 @@ async def main(argv: list[str] | None = None) -> int:
         help="允许 agent 容器联网（默认断网：评测时联网等于可以去看上游答案）",
     )
     args = parser.parse_args(argv)
-
     run_dir = Path(__file__).resolve().parent / "runs" / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     if acquire_lock(run_dir) is None:
@@ -217,6 +226,17 @@ async def main(argv: list[str] | None = None) -> int:
             )
 
     async def _dispatch(task: Task) -> Any:
+        if args.mode == "modal":
+            from bench import modal_mode
+
+            return await modal_mode.run_task_modal(
+                task,
+                settings,
+                run_dir=run_dir,
+                timeout_seconds=args.timeout,
+                max_turns=args.max_turns,
+                allow_network=args.allow_network,
+            )
         if args.mode == "exec":
             return await exec_mode.run_task_exec(
                 task,
@@ -240,23 +260,31 @@ async def main(argv: list[str] | None = None) -> int:
             task, settings, run_dir=run_dir, timeout_seconds=args.timeout
         )
 
+    def record_result(result: Any) -> None:
+        append_result(results_path, result)
+        mark = "PASS" if result.resolved else ("SKIP" if result.resolved is None else "FAIL")
+        print(
+            f"· {result.id} {mark} status={result.status} in={result.input} "
+            f"out={result.output} cache={result.cache_read} turns={result.turns} "
+            f"wall={result.wall_seconds:.0f}s {result.failure_class}",
+            flush=True,
+        )
+
     try:
-        for result in await run_many(
+        await run_many(
             todo,
             run_one,
             workers=args.workers,
             deadline=deadline,
             max_tasks=args.max_tasks,
-        ):
-            append_result(results_path, result)
-            mark = "PASS" if result.resolved else ("SKIP" if result.resolved is None else "FAIL")
-            print(
-                f"· {result.id} {mark} status={result.status} in={result.input} "
-                f"out={result.output} cache={result.cache_read} turns={result.turns} "
-                f"wall={result.wall_seconds:.0f}s {result.failure_class}"
-            )
+            on_result=record_result,
+        )
     finally:
         await agent.close()
+        if args.mode == "modal":
+            from bench import modal_mode
+
+            await modal_mode.stop_modal_app()
 
     summary = summarize(read_results(results_path).values(), len(tasks))
     print()

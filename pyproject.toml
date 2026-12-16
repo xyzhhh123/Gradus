@@ -34,6 +34,7 @@ gradus-memory = "gradus.coding.memory_cli:cli"
 
 [project.optional-dependencies]
 web = ["starlette>=0.41", "uvicorn>=0.32", "websockets>=13"]
+bench-modal = ["swebench==5.0.2", "modal[api-proxy-support]>=1.7.0"]
 
 [build-system]
 requires = ["setuptools>=77"]

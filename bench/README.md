@@ -33,6 +33,40 @@ python bench/cleanup.py --containers
 python bench/cleanup.py --tasks bench/tasks.jsonl --images
 ```
 
+## Modal 判题
+
+官方 `swebench >= 5.0.2` 已内置 Modal 后端：实例镜像构建、补丁应用、测试和
+report 都在 Modal Sandbox 中完成，不再依赖本机 Docker socket。`bench-modal`
+额外安装了 `modal[api-proxy-support]`，用于让 Modal 的 gRPC/aiohttp 客户端通过本机 HTTP/SOCKS 代理。
+
+```bash
+# 一次安装可选依赖并配置 Modal
+uv sync --extra bench-modal
+uv run --extra bench-modal modal token new
+
+# 和本地判题相同的入口，只多一个 --modal
+uv run python bench/grade.py --run-id swe-01 --modal --with-gold
+```
+
+注意：当前 `swebench 5.0.2` 的 Modal 分支会并行提交本次给定的实例，
+`--max-workers` 在这个后端不会限流。先用 5 题以内的切片验证额度和镜像构建成本。
+
+### Agent 也运行在 Modal
+
+`--mode modal` 会把仓库快照上传到 Modal Sandbox，由 Gradus 修改代码并返回
+patch、session 和 trajectory；随后仍用上面的 `grade.py --modal` 做官方测试：
+
+```bash
+uv run python bench/run.py --run-id swe-modal-01 --tasks bench/tasks.jsonl \
+    --mode modal --workers 2 --max-tasks 5 --timeout 1800 --max-turns 200
+uv run python bench/grade.py --run-id swe-modal-01 --modal --with-gold
+```
+
+Agent Sandbox 默认只允许访问模型 API 域名，避免运行时从 GitHub/PyPI 获取答案。
+`--workers N` 会并发启动 N 个独立 Sandbox，每题仍有自己的仓库副本和输出目录；
+总计算量基本不变，但墙钟时间会缩短。如果需要换模型端点，修改 Gradus 配置里的
+`base_url`；只有显式传 `--allow-network` 才会完全放开出网。
+
 ## 两种执行模式
 
 > 第三条路（agent 在自己盒子里、命令 `docker exec` 进实例容器）的方案见
@@ -55,7 +89,7 @@ python bench/cleanup.py --tasks bench/tasks.jsonl --images
 关键参数：
 
 - `--sandbox local`：容器本身就是边界，不要再叠副本；
-- `--max-turns 100`：轮数上限（默认 60）；
+- `--max-turns 200`：轮数上限（默认 200；仓库级修复常见 100–300）；
 - `--workers 2`：同时跑几题（每题一个容器，注意内存）；
 - `--allow-network`：例外放行网络（默认屏蔽 github / pypi / HF——联网等于能去查上游答案）。
 

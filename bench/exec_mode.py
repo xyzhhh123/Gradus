@@ -317,7 +317,7 @@ async def run_task_exec(
     repo_root: Path,
     run_dir: Path,
     timeout_seconds: float = 1200.0,
-    max_turns: int = 100,
+    max_turns: int = 200,
     checks: int = 2,
     keep_container: bool = False,
 ) -> TaskResult:

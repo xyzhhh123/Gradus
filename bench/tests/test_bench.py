@@ -182,6 +182,41 @@ class RunManyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(results), 6)
         self.assertLessEqual(peak, 2)
 
+    async def test_finished_worker_starts_next_task_immediately(self):
+        import asyncio
+
+        from bench.common import Task, TaskResult
+        from bench.run import run_many
+
+        gate = asyncio.Event()
+        events: list[tuple[str, str]] = []
+
+        async def run_one(task):
+            events.append(("start", task.id))
+            if task.id == "slow":
+                await gate.wait()
+            elif task.id == "fast":
+                await asyncio.sleep(0.01)
+            elif task.id == "next":
+                gate.set()
+            events.append(("end", task.id))
+            return TaskResult(id=task.id)
+
+        tasks = [
+            Task(id="slow", instruction="x", workspace=""),
+            Task(id="fast", instruction="x", workspace=""),
+            Task(id="next", instruction="x", workspace=""),
+        ]
+        await run_many(
+            tasks, run_one, workers=2, deadline=float("inf"), max_tasks=0
+        )
+
+        self.assertLess(
+            events.index(("start", "next")),
+            events.index(("end", "slow")),
+            "next task must start as soon as one worker becomes free",
+        )
+
     async def test_max_tasks_limits_batch(self):
         from bench.common import Task, TaskResult
         from bench.run import run_many

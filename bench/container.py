@@ -224,7 +224,7 @@ def run_task_container(
     timeout_seconds: float = 900.0,
     config_dir: Path | None = None,
     allow_network: bool = False,
-    max_turns: int = 60,
+    max_turns: int = 200,
 ) -> TaskResult:
     """在一次性容器里跑一题；异常收敛成 `TaskResult`。"""
     workspace = Path(task.workspace).expanduser().resolve()
